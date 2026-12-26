@@ -17,6 +17,16 @@ export interface Taxon {
 
 export type Leaf = Taxon & { obs: number }
 
+export interface Place {
+  id: number
+  display_name: string
+  admin_level: number | null
+  ancestor_place_ids: number[] | null
+}
+
+// native: listed for the chosen place. wider: only listed as native for a larger area around it.
+export type Status = { kind: 'native' | 'wider' | 'introduced'; place: string }
+
 export interface TreeNode {
   id: number | string
   name: string
@@ -26,12 +36,14 @@ export interface TreeNode {
   color: string
   kids: TreeNode[]
   parent: TreeNode | null
+  top?: boolean // the node the whole drawing grows from
   leaf?: boolean
   twig?: boolean // unnamed fork inside a crowded group
   common?: string
   anc?: number[]
   photo?: Photo | null
   obs?: number
+  status?: Status
   lin?: { rank: string; name: string; lvl: number }[]
   // layout
   x: number

@@ -1,6 +1,6 @@
 import { LEAF_R, SLOT } from './layout'
 import { label, photoUrl, shortLabel } from './labels'
-import type { TreeNode } from './types'
+import type { Status, TreeNode } from './types'
 
 export const FONT = '"Barlow Condensed", sans-serif'
 export const FONT_SMALL = '"Barlow Semi Condensed", sans-serif'
@@ -14,12 +14,38 @@ interface Camera {
   y: number
   k: number
 }
+// Shape as well as colour tells the flags apart: tick, hollow tick, diamond with a bar.
+export const FLAGS: Record<
+  Status['kind'],
+  { fill: string; line: string; shape: string; mark: string }
+> = {
+  native: {
+    fill: LIGHT,
+    line: '#1c7a3c',
+    shape: 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z',
+    mark: 'M-4 .5L-1 3.5L4.5 -3',
+  },
+  wider: {
+    fill: DARK,
+    line: LIGHT,
+    shape: 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z',
+    mark: 'M-4 .5L-1 3.5L4.5 -3',
+  },
+  introduced: {
+    fill: '#ff6b3d',
+    line: DARK,
+    shape: 'M0 -11L11 0L0 11L-11 0z',
+    mark: 'M-4 0H4',
+  },
+}
+
 export type TreeView = ReturnType<typeof createTreeView>
 
 // Draws the tree on a canvas and handles moving around in it.
 export function createTreeView(
   cv: HTMLCanvasElement,
-  onPick: (n: TreeNode | null) => void
+  onPick: (n: TreeNode | null) => void,
+  insets: () => { top: number; bottom: number } // space covered by the controls
 ) {
   const cx = cv.getContext('2d')!,
     stop = new AbortController(),
@@ -43,6 +69,33 @@ export function createTreeView(
   const invalidate = () => {
     dirty = true
   }
+  const flags = (Object.keys(FLAGS) as Status['kind'][]).map(
+    (kind) =>
+      [
+        kind,
+        new Path2D(FLAGS[kind].shape),
+        new Path2D(FLAGS[kind].mark),
+      ] as const
+  )
+  function drawFlag(kind: Status['kind'], x: number, y: number, s: number) {
+    const [, shape, mark] = flags.find((f) => f[0] === kind)!
+    cx.save()
+    cx.translate(x, y)
+    cx.scale(s, s)
+    cx.lineWidth = 4
+    cx.strokeStyle = BACKGROUND
+    cx.stroke(shape)
+    cx.fillStyle = FLAGS[kind].fill
+    cx.fill(shape)
+    cx.strokeStyle = FLAGS[kind].line
+    if (kind === 'wider') {
+      cx.lineWidth = 1.5
+      cx.stroke(shape)
+    }
+    cx.lineWidth = 2.4
+    cx.stroke(mark)
+    cx.restore()
+  }
   function resize() {
     dpr = Math.min(2, devicePixelRatio || 1)
     W = innerWidth
@@ -52,9 +105,7 @@ export function createTreeView(
     invalidate()
   }
   function fitTo(b: Box, pad = 40): Camera {
-    const small = W < 700,
-      top = small ? 125 : 80,
-      bot = small ? 110 : 64
+    const { top, bottom: bot } = insets()
     const k = Math.min(
       3,
       (W - pad * 2) / (b[2] - b[0]),
@@ -262,6 +313,8 @@ export function createTreeView(
         cx.arc(n.x, n.y, r, 0, 7)
         cx.stroke()
         cx.setLineDash([])
+        if (n.status && e === 1)
+          drawFlag(n.status.kind, n.x + r * 0.74, n.y - r * 0.74, 1.35 * grow)
         if (k > 0.5 && e === 1) {
           cx.font = `500 12.5px ${FONT_SMALL}`
           if (n.leafText?.key !== label(n))
@@ -494,22 +547,19 @@ export function createTreeView(
       go(v)
     }
   }
-  addEventListener(
-    'resize',
-    () => {
-      const atFit = Math.abs(V.k - fitK) < fitK * 0.02
-      resize()
-      if (root) {
-        const v = fitTo(bounds)
-        fitK = v.k
-        if (atFit) {
-          fly = null
-          V = v
-        }
+  const refit = () => {
+    const atFit = Math.abs(V.k - fitK) < fitK * 0.02
+    resize()
+    if (root) {
+      const v = fitTo(bounds)
+      fitK = v.k
+      if (atFit) {
+        fly = null
+        V = v
       }
-    },
-    on
-  )
+    }
+  }
+  addEventListener('resize', refit, on)
 
   resize()
   raf = requestAnimationFrame(frame)
@@ -541,6 +591,7 @@ export function createTreeView(
     },
     goTo: goNode,
     fit: fitAll,
+    refit,
     zoom: (f: number) => zoomAt(W / 2, H / 2, f),
     redraw: invalidate,
     destroy() {

@@ -118,7 +118,7 @@ function pack(n: TreeNode): Part {
   n.r = nodeR(n)
   if (n.leaf) return { k: n, d: [[0, 0, SLOT, n]], kids: [], ext: SLOT }
   const parts = n.kids.map(pack)
-  if (n.rank === 'root') return cluster(n, parts, true)
+  if (n.rank === 'root') return cluster(n, parts, true) // kingdoms always stay separate
   const lv = parts.filter((p) => p.k.leaf),
     gr = parts.filter((p) => !p.k.leaf)
   return cluster(
@@ -127,7 +127,7 @@ function pack(n: TreeNode): Part {
       ...chunk(n, gr, 4, 'g' + n.id + '_'),
       ...chunk(n, lv, 8, 'l' + n.id + '_'),
     ],
-    false
+    !!n.top
   )
 }
 function settle(p: Part) {

@@ -4,14 +4,22 @@ import styled, { createGlobalStyle } from 'styled-components'
 import SEO from '../../components/seo'
 import BarlowCondensed from './components/BarlowCondensed-SemiBold.woff2'
 import BarlowSemiCondensed from './components/BarlowSemiCondensed-Medium.woff2'
-import { ApiError, fetchTaxa, loadUser } from './components/inaturalist'
+import {
+  ApiError,
+  fetchTaxa,
+  loadPlace,
+  loadStatuses,
+  loadUser,
+} from './components/inaturalist'
 import { cap, label, photoUrl, shortLabel } from './components/labels'
 import { layoutTree } from './components/layout'
+import PlacePicker from './components/PlacePicker'
 import { buildTree, MAJOR } from './components/tree'
-import type { Leaf, TreeNode } from './components/types'
+import type { Leaf, Place, Status, Taxon, TreeNode } from './components/types'
 import {
   BACKGROUND,
   createTreeView,
+  FLAGS,
   FONT,
   FONT_SMALL,
   TreeView,
@@ -107,7 +115,7 @@ const Header = styled.header`
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px 18px;
   padding: 14px 18px 26px;
   pointer-events: none;
@@ -117,13 +125,18 @@ const Header = styled.header`
     margin: 0;
     font: 600 30px/1 ${FONT};
   }
-  p {
+  > :first-child {
+    margin-right: auto;
+  }
+  > :first-child > p {
     margin: 3px 0 0;
     font-size: 15px;
     color: ${SOFT};
   }
-  > :first-child {
-    margin-right: auto;
+  > :first-child > button {
+    height: 34px;
+    margin-top: 8px;
+    pointer-events: auto;
   }
   @media (max-width: 700px) {
     padding: 10px 12px 26px;
@@ -135,7 +148,7 @@ const Header = styled.header`
     }
   }
 `
-const Field = styled.div`
+const Field = styled.div<{ $wide?: boolean }>`
   position: relative;
   pointer-events: auto;
 
@@ -150,11 +163,13 @@ const Field = styled.div`
   }
   @media (max-width: 700px) {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: ${({ $wide }) => ($wide ? '100%' : 0)};
+    order: ${({ $wide }) => ($wide ? 1 : 0)};
   }
 `
 const Results = styled.div`
   position: absolute;
+  z-index: 3;
   top: 46px;
   right: 0;
   width: 290px;
@@ -188,6 +203,27 @@ const Results = styled.div`
   @media (max-width: 700px) {
     right: auto;
     left: 0;
+  }
+`
+const Legend = styled.ul`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+
+  svg {
+    width: 17px;
+    height: 17px;
+    margin-right: 5px;
+    vertical-align: -3px;
+  }
+  b {
+    margin-left: 5px;
+    font-weight: 500;
+    color: ${SOFT};
   }
 `
 const Message = styled.div`
@@ -306,6 +342,11 @@ const Details = styled.aside`
     padding: 4px 0;
     color: ${ACCENT};
   }
+  > div > button {
+    display: block;
+    width: 100%;
+    margin-bottom: 10px;
+  }
   > button {
     position: absolute;
     top: 8px;
@@ -325,15 +366,24 @@ const Details = styled.aside`
   }
 `
 
-interface Tree {
+interface Data {
   user: string
+  leaves: Leaf[]
+  info: Map<number, Taxon>
+}
+interface Tree extends Data {
   root: TreeNode
   nodes: TreeNode[]
-  leaves: Leaf[]
+  branches: TreeNode[] // first groups above the root, for the shortcuts
+}
+interface Flagged {
+  place: Place
+  statuses: Map<number, Status>
 }
 
-const summary = (leaves: Leaf[]) => {
-  const species = leaves.filter((l) => l.rank_level <= 10).length
+const summary = ({ nodes }: Tree) => {
+  const leaves = nodes.filter((n) => n.leaf)
+  const species = leaves.filter((l) => l.lvl <= 10).length
   const broader = leaves.length - species
   return (
     `${species.toLocaleString()} species` +
@@ -356,13 +406,65 @@ const search = (tree: Tree, query: string) => {
     .slice(0, 30)
 }
 
+const FlagIcon = ({ kind }: { kind: Status['kind'] }) => {
+  const { fill, line, shape, mark } = FLAGS[kind]
+  return (
+    <svg viewBox="-12 -12 24 24" aria-hidden="true">
+      <path
+        d={shape}
+        fill={fill}
+        stroke={kind === 'wider' ? line : 'none'}
+        strokeWidth="1.5"
+      />
+      <path d={mark} fill="none" stroke={line} strokeWidth="2.4" />
+    </svg>
+  )
+}
+
+const FlagLegend = ({ tree, place }: { tree: Tree; place: Place }) => {
+  const count = (kind?: Status['kind']) =>
+    tree.nodes.filter((n) => n.leaf && n.status?.kind === kind).length
+  const rows: [Status['kind'] | undefined, string][] = [
+    ['native', 'Native'],
+    ['wider', 'Native to a wider area'],
+    ['introduced', 'Not native'],
+    [undefined, 'No record'],
+  ]
+  return (
+    <Legend aria-label={`Native status in ${place.display_name}`}>
+      {rows.map(([kind, text]) => (
+        <li key={text}>
+          {kind && <FlagIcon kind={kind} />}
+          {text}
+          <b>{count(kind)}</b>
+        </li>
+      ))}
+    </Legend>
+  )
+}
+
+const statusText = (status: Status | undefined, place: Place) => {
+  const here = place.display_name
+  if (!status) return `iNaturalist has no native status for ${here}`
+  if (status.kind === 'native') return `Native to ${here}`
+  if (status.kind === 'wider')
+    return `Native to ${status.place}. Not confirmed for ${here}`
+  return status.place === here
+    ? `Not native to ${here}`
+    : `Not native to ${here} (listed as introduced for ${status.place})`
+}
+
 const NodeDetails = ({
   node,
   user,
+  place,
+  onFocus,
   onClose,
 }: {
   node: TreeNode
   user: string
+  place?: Place
+  onFocus: (id: number | null) => void
   onClose: () => void
 }) => {
   const photo = node.leaf && photoUrl(node, 'medium')
@@ -388,6 +490,15 @@ const NodeDetails = ({
             {node.n.toLocaleString()} different find{node.n === 1 ? '' : 's'} in
             this {node.rank}
           </p>
+        )}
+        {node.leaf && place && <p>{statusText(node.status, place)}</p>}
+        {!node.leaf && (node.top || node.n > 1) && (
+          <button
+            type="button"
+            onClick={() => onFocus(node.top ? null : Number(node.id))}
+          >
+            {node.top ? 'Show the whole tree' : 'Filter the tree by this'}
+          </button>
         )}
         {node.lin && (
           <dl>
@@ -425,76 +536,100 @@ const NodeDetails = ({
 
 const TreeOfLife = () => {
   const canvas = React.useRef<HTMLCanvasElement>(null)
+  const header = React.useRef<HTMLElement>(null)
+  const kingdoms = React.useRef<HTMLElement>(null)
   const view = React.useRef<TreeView | null>(null)
   const run = React.useRef(0)
   const [name, setName] = React.useState(DEFAULT_USER)
+  const [data, setData] = React.useState<Data | null>(null)
   const [tree, setTree] = React.useState<Tree | null>(null)
   const [message, setMessage] = React.useState('')
   const [picked, setPicked] = React.useState<TreeNode | null>(null)
   const [query, setQuery] = React.useState('')
+  const [place, setPlace] = React.useState<Place | null>(null)
+  const [flagged, setFlagged] = React.useState<Flagged | null>(null)
+  const [flagNote, setFlagNote] = React.useState('')
   // Group names are filled in on the nodes after the first draw.
   const [, setNamed] = React.useState(0)
 
   const pick = (node: TreeNode | null, travel = !!node && !node.leaf) => {
     setQuery('')
-    // The root has nothing to describe.
+    // Life itself has nothing to describe.
     const shown = node && node.rank !== 'root' ? node : null
     setPicked(shown)
     view.current?.select(shown)
     if (node && travel) view.current?.goTo(node)
   }
 
-  const grow = async (user: string) => {
+  // Draws everything, or only what sits below one group.
+  const plant = async (from: Data, focusId: number | null) => {
     const me = ++run.current
-    const stale = () => me !== run.current
-    const say = (text: string) => {
-      if (!stale()) setMessage(text)
+    const stale = () => me !== run.current || !view.current
+    setTree(null)
+    pick(null)
+    view.current?.clear()
+    setMessage('Growing the tree')
+    try {
+      await Promise.all([
+        document.fonts.load(`600 20px ${FONT}`),
+        document.fonts.load(`500 12px ${FONT_SMALL}`),
+      ]).catch(() => undefined)
+      if (stale()) return
+      const focus = focusId === null ? undefined : from.info.get(focusId)
+      const root = buildTree(from.leaves, from.info, focus)
+      const branches = root.kids.filter((n) => !focus || !n.leaf)
+      const nodes = await layoutTree(root, view.current!.aspect(), stale)
+      if (!nodes || stale()) return
+      setTree({ ...from, root, nodes, branches })
+      setMessage('')
+
+      const unnamed = new Map(
+        nodes
+          .filter((n) => !n.leaf && !n.twig && n.rank !== 'root' && !n.common)
+          .map((n) => [n.id, n])
+      )
+      // The tree works without common names, so a failure here is not shown.
+      await fetchTaxa([...unnamed.keys()], (taxa) => {
+        taxa.forEach((t) => {
+          // Kept with the data too, so filtering doesn't ask again.
+          const known = from.info.get(t.id)
+          if (known) known.preferred_common_name = t.preferred_common_name
+          const node = unnamed.get(t.id)
+          if (node) node.common = t.preferred_common_name
+        })
+        if (stale()) return
+        setNamed((n) => n + 1)
+        view.current?.redraw()
+      }).catch(() => undefined)
+    } catch (e) {
+      if (!stale())
+        setMessage('Something went wrong while growing the tree. Try again.')
     }
+  }
+
+  const grow = async (user: string, focusId: number | null = null) => {
+    const me = ++run.current
+    const say = (text: string) => {
+      if (me === run.current) setMessage(text)
+    }
+    setData(null)
     setTree(null)
     pick(null)
     view.current?.clear()
     say(`Asking iNaturalist for ${user}'s species`)
     try {
       const { leaves, info } = await loadUser(user, say)
-      if (stale() || !view.current) return
+      if (me !== run.current) return
       if (!leaves.length) {
         say(`${user} has no observations with an identification yet.`)
         return
       }
-      window.history.replaceState(
-        window.history.state,
-        '',
-        user === DEFAULT_USER
-          ? window.location.pathname
-          : `?user=${encodeURIComponent(user)}`
+      const loaded = { user, leaves, info }
+      setData(loaded)
+      const below = leaves.some(
+        (l) => l.id !== focusId && l.ancestor_ids.includes(focusId!)
       )
-      say('Growing the tree')
-      await Promise.all([
-        document.fonts.load(`600 20px ${FONT}`),
-        document.fonts.load(`500 12px ${FONT_SMALL}`),
-      ]).catch(() => undefined)
-      const root = buildTree(leaves, info)
-      const nodes = await layoutTree(root, view.current.aspect(), stale)
-      if (!nodes || stale()) return
-      view.current.show(root, nodes)
-      setTree({ user, root, nodes, leaves })
-      say('')
-
-      const unnamed = new Map(
-        nodes
-          .filter((n) => !n.leaf && !n.twig && n !== root && !n.common)
-          .map((n) => [n.id, n])
-      )
-      // The tree works without common names, so a failure here is not shown.
-      await fetchTaxa([...unnamed.keys()], (taxa) => {
-        if (stale()) return
-        taxa.forEach((t) => {
-          const node = unnamed.get(t.id)
-          if (node) node.common = t.preferred_common_name
-        })
-        setNamed((n) => n + 1)
-        view.current?.redraw()
-      }).catch(() => undefined)
+      plant(loaded, below ? focusId : null)
     } catch (e) {
       const status = e instanceof ApiError ? e.status : undefined
       say(
@@ -508,23 +643,94 @@ const TreeOfLife = () => {
   }
 
   React.useEffect(() => {
-    view.current = createTreeView(canvas.current!, (n) => pick(n))
-    const user =
-      new URLSearchParams(window.location.search).get('user') || DEFAULT_USER
+    view.current = createTreeView(
+      canvas.current!,
+      (n) => pick(n),
+      () => ({
+        top: header.current?.offsetHeight || 0,
+        bottom:
+          window.innerHeight -
+          (kingdoms.current?.getBoundingClientRect().top ||
+            window.innerHeight) +
+          10,
+      })
+    )
+    const params = new URLSearchParams(window.location.search)
+    const user = params.get('user') || DEFAULT_USER
     setName(user)
-    grow(user)
+    grow(user, Number(params.get('taxon')) || null)
+    const placeId = params.get('place')
+    if (placeId)
+      loadPlace(placeId)
+        .then((p) => p && setPlace((now) => now || p))
+        .catch(() => setFlagNote("Couldn't load the location in this link."))
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') pick(null)
     }
     window.addEventListener('keydown', onKey)
+    // The controls grow and shrink with their content; keep the tree clear of them.
+    const watch = new ResizeObserver(() => view.current?.refit())
+    watch.observe(header.current!)
+    watch.observe(kingdoms.current!)
     return () => {
       run.current++
+      watch.disconnect()
       window.removeEventListener('keydown', onKey)
       view.current?.destroy()
       view.current = null
     }
   }, [])
 
+  React.useEffect(() => {
+    if (tree) view.current?.show(tree.root, tree.nodes)
+  }, [tree])
+
+  // Native status for the chosen place.
+  React.useEffect(() => {
+    setFlagged(null)
+    setFlagNote('')
+    if (!data || !place) return undefined
+    let live = true
+    setFlagNote(`Checking what's native to ${place.display_name}`)
+    loadStatuses(data.user, place)
+      .then((statuses) => {
+        if (!live) return
+        setFlagged({ place, statuses })
+        setFlagNote('')
+      })
+      .catch(() => {
+        if (live)
+          setFlagNote("Couldn't load native status. Choose the location again.")
+      })
+    return () => {
+      live = false
+    }
+  }, [data, place])
+
+  React.useEffect(() => {
+    if (!tree) return
+    for (const n of tree.nodes)
+      if (n.leaf) n.status = flagged?.statuses.get(Number(n.id))
+    setNamed((n) => n + 1)
+    view.current?.redraw()
+  }, [tree, flagged])
+
+  // The address always reopens what is on screen.
+  React.useEffect(() => {
+    if (!tree) return
+    const params = new URLSearchParams()
+    if (tree.user !== DEFAULT_USER) params.set('user', tree.user)
+    if (tree.root.rank !== 'root') params.set('taxon', String(tree.root.id))
+    if (place) params.set('place', String(place.id))
+    const search = params.toString()
+    window.history.replaceState(
+      window.history.state,
+      '',
+      window.location.pathname + (search && `?${search}`)
+    )
+  }, [tree, place])
+
+  const focused = !!tree && tree.root.rank !== 'root'
   const results = tree && query.trim().length > 1 ? search(tree, query) : null
 
   return (
@@ -541,10 +747,21 @@ const TreeOfLife = () => {
         role="img"
         aria-label="Tree of life. Drag to move, scroll to zoom. Use the search to find a species."
       />
-      <Header>
+      <Header ref={header}>
         <div>
-          <h1>{tree ? `${tree.user}'s Tree of Life` : 'Tree of Life'}</h1>
-          {tree && <p>{summary(tree.leaves)}</p>}
+          <h1>
+            {tree
+              ? `${tree.user}'s ${focused ? shortLabel(tree.root) : 'Tree of Life'}`
+              : 'Tree of Life'}
+          </h1>
+          {tree && <p>{summary(tree)}</p>}
+          {tree && flagged && <FlagLegend tree={tree} place={flagged.place} />}
+          {flagNote && <p role="status">{flagNote}</p>}
+          {focused && (
+            <button type="button" onClick={() => plant(tree, null)}>
+              Show the whole tree
+            </button>
+          )}
         </div>
         <Field>
           <input
@@ -568,6 +785,9 @@ const TreeOfLife = () => {
             </Results>
           )}
         </Field>
+        <Field $wide>
+          <PlacePicker place={place} onChange={setPlace} List={Results} />
+        </Field>
         <Field>
           <form
             onSubmit={(e) => {
@@ -589,10 +809,11 @@ const TreeOfLife = () => {
         </Field>
       </Header>
       <Message role="status">{message}</Message>
-      <Kingdoms aria-label="Kingdoms">
+      <Kingdoms ref={kingdoms} aria-label="Main branches">
         {tree &&
-          [...tree.root.kids]
+          [...tree.branches]
             .sort((a, b) => b.n - a.n)
+            .slice(0, 8)
             .map((n) => (
               <button type="button" key={n.id} onClick={() => pick(n, true)}>
                 <Dot $color={n.color} />
@@ -624,6 +845,8 @@ const TreeOfLife = () => {
         <NodeDetails
           node={picked}
           user={tree.user}
+          place={flagged?.place}
+          onFocus={(id) => plant(tree, id)}
           onClose={() => pick(null)}
         />
       )}

@@ -43,10 +43,29 @@ const node = (n: Partial<TreeNode>) =>
     ...n,
   }) as TreeNode
 
-export function buildTree(leaves: Leaf[], info: Map<number, Taxon>) {
-  const root = node({ id: LIFE, name: 'Life', rank: 'root', lvl: 100 }),
+// With a focus, that group becomes the root and only what sits below it is kept.
+export function buildTree(
+  leaves: Leaf[],
+  info: Map<number, Taxon>,
+  focus?: Taxon
+) {
+  const root = node(
+      focus
+        ? {
+            id: focus.id,
+            name: focus.name,
+            common: focus.preferred_common_name,
+            rank: focus.rank,
+            lvl: focus.rank_level,
+            top: true,
+          }
+        : { id: LIFE, name: 'Life', rank: 'root', lvl: 100, top: true }
+    ),
     groups = new Map<number, TreeNode>()
   for (const l of leaves) {
+    const from = focus ? l.ancestor_ids.indexOf(focus.id) : 0
+    if (from < 0 || l.id === focus?.id) continue
+    if (focus) root.anc = l.ancestor_ids.slice(0, from + 1)
     let at = root
     const lin: NonNullable<TreeNode['lin']> = []
     for (const a of l.ancestor_ids) {
@@ -55,6 +74,7 @@ export function buildTree(leaves: Leaf[], info: Map<number, Taxon>) {
       if (!t) continue
       lin.push({ rank: t.rank, name: t.name, lvl: t.rank_level })
       if (!MAJOR[t.rank_level] || t.rank_level <= l.rank_level) continue
+      if (focus && l.ancestor_ids.indexOf(a) <= from) continue
       let k = groups.get(a)
       if (!k) {
         k = node({
@@ -90,8 +110,7 @@ export function buildTree(leaves: Leaf[], info: Map<number, Taxon>) {
   const squash = (n: TreeNode): TreeNode => {
     if (n.leaf) return n
     n.kids = n.kids.map(squash)
-    if (n.kids.length === 1 && n.rank !== 'root' && n.lvl !== 70)
-      return n.kids[0]
+    if (n.kids.length === 1 && !n.top && n.lvl !== 70) return n.kids[0]
     n.kids = n.kids.flatMap((k) =>
       !k.leaf && k.lvl !== 70 && k.n < MIN_GROUP ? k.kids : [k]
     )
@@ -101,7 +120,7 @@ export function buildTree(leaves: Leaf[], info: Map<number, Taxon>) {
   squash(root)
   const paint = (n: TreeNode, p: TreeNode | null) => {
     n.parent = p
-    n.color = p && p.rank !== 'root' ? p.color : '#8b9fa3'
+    n.color = p ? p.color : '#8b9fa3'
     if (n.anc) for (const a of n.anc) if (COLORS[a]) n.color = COLORS[a]
     if (!n.leaf) n.kids.forEach((k) => paint(k, n))
   }
