@@ -126,7 +126,7 @@ const Header = styled.header`
   gap: 10px 18px;
   padding: 14px 18px 26px;
   pointer-events: none;
-  background: linear-gradient(${BACKGROUND} 60%, transparent);
+  background: linear-gradient(${BACKGROUND} calc(100% - 24px), transparent);
 
   h1 {
     margin: 0;
@@ -217,6 +217,7 @@ const Credits = styled.p`
 
   a {
     color: inherit;
+    pointer-events: auto;
   }
 `
 const Legend = styled.ul`
@@ -435,9 +436,12 @@ const FlagIcon = ({ kind }: { kind: StatusKind }) => {
   )
 }
 
-const FlagLegend = ({ tree, place }: { tree: Tree; place: Place }) => {
+const FlagLegend = ({ tree, flagged }: { tree: Tree; flagged: Flagged }) => {
+  const { place, statuses } = flagged
   const count = (kind?: StatusKind) =>
-    tree.nodes.filter((n) => n.leaf && n.status?.kind === kind).length
+    tree.nodes.filter(
+      (n) => n.leaf && statuses.get(Number(n.id))?.kind === kind
+    ).length
   const rows: [StatusKind | undefined, string][] = [
     ['native', 'Native'],
     ['wider', 'Native to a wider area'],
@@ -779,7 +783,7 @@ const TreeOfLife = () => {
           {tree && <p>{summary(tree)}</p>}
           {tree && flagged && (
             <>
-              <FlagLegend tree={tree} place={flagged.place} />
+              <FlagLegend tree={tree} flagged={flagged} />
               <Credits>
                 Status from{' '}
                 <a href="https://explorer.natureserve.org">
