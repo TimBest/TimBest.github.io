@@ -785,7 +785,10 @@ const TreeOfLife = () => {
                 <a href="https://explorer.natureserve.org">
                   NatureServe Explorer
                 </a>
-                , <a href="https://doi.org/10.5066/P9KFFTOD">US-RIIS</a> and{' '}
+                , <a href="https://doi.org/10.5066/P9KFFTOD">US-RIIS</a>, state
+                plant lists (
+                <a href="https://doi.org/10.7275/HVE4-TS64">Beaury</a>,{' '}
+                <a href="https://doi.org/10.7294/JV9X-7656">Lakoba</a>) and{' '}
                 <a href={INAT}>iNaturalist</a>
               </Credits>
             </>

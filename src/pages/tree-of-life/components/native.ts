@@ -93,10 +93,11 @@ function verdict(origins: (Origin | undefined)[]) {
 
 /* ---------- US-RIIS: how established an introduced species is ---------- */
 
-const riisKey = (name: string) =>
+const nameKey = (name: string) =>
   name
     .toLowerCase()
     .replace(/\s[x×]\s?/g, ' ')
+    .replace(/\s(ssp|subsp|var|f)\.\s/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
@@ -112,6 +113,13 @@ async function loadRiis(region: string | undefined) {
   list.naturalized.forEach((n) => kinds.set(n, 'naturalized'))
   list.invasive.forEach((n) => kinds.set(n, 'invasive'))
   return { kinds, place }
+}
+
+/* ---------- state lists: plants a state regulates as noxious or invasive ---------- */
+
+async function loadStateList(region: string | undefined) {
+  const { states } = await import('./state-plants.json')
+  return new Set((states as Record<string, string[]>)[region || ''])
 }
 
 /* ---------- iNaturalist: everything else, everywhere else ---------- */
@@ -175,9 +183,10 @@ export async function loadStatuses(user: string, leaves: Leaf[], place: Place) {
   // NatureServe only knows species, not the broader groups some finds stop at.
   const species = leaves.filter((l) => l.rank_level <= 10)
   let missing = ''
-  const [statuses, riis] = await Promise.all([
+  const [statuses, riis, stateList] = await Promise.all([
     askINaturalist(user, areas),
     nation === 'US' ? loadRiis(region) : null,
+    nation === 'US' ? loadStateList(region) : null,
     nation &&
       askNatureServe(species.map((l) => l.name)).catch(() => {
         missing = "NatureServe didn't answer, so some flags may be missing"
@@ -191,7 +200,7 @@ export async function loadStatuses(user: string, leaves: Leaf[], place: Place) {
     const names = [leaf.name]
     records.forEach((r) => names.push(r.scientificName))
     const spread =
-      riis && names.map((n) => riis.kinds.get(riisKey(n))).find((k) => k)
+      riis && names.map((n) => riis.kinds.get(nameKey(n))).find((k) => k)
 
     const nations = records.map((r) =>
       r.nations.find((n) => n.nationCode === nation)
@@ -205,9 +214,9 @@ export async function loadStatuses(user: string, leaves: Leaf[], place: Place) {
         )
       : inNation
 
+    const disputed = here === 'native' && listed?.kind === 'introduced'
     let status = listed
     if (here) {
-      const disputed = here === 'native' && listed?.kind === 'introduced'
       // Two sources against one: keep iNaturalist's answer when US-RIIS backs it.
       status =
         disputed && spread
@@ -232,6 +241,20 @@ export async function loadStatuses(user: string, leaves: Leaf[], place: Place) {
         source: 'US-RIIS',
         note: status?.note,
       }
+
+    const synonyms = records.flatMap((r) => r.speciesGlobal.synonyms || [])
+    if ([...names, ...synonyms].some((n) => stateList?.has(nameKey(n)))) {
+      // States also list troublesome natives, like poison ivy. Those stay native.
+      status =
+        status?.kind === 'native' && !disputed
+          ? { ...status, note: 'The state lists it as a noxious plant' }
+          : {
+              kind: 'invasive',
+              place: state!.display_name,
+              source: 'state plant list',
+              note: disputed ? 'NatureServe lists it as native' : undefined,
+            }
+    }
     if (status) statuses.set(leaf.id, status)
   }
   return { statuses, missing }
