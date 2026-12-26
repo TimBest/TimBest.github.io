@@ -8,14 +8,21 @@ import {
   ApiError,
   fetchTaxa,
   loadPlace,
-  loadStatuses,
   loadUser,
 } from './components/inaturalist'
 import { cap, label, photoUrl, shortLabel } from './components/labels'
 import { layoutTree } from './components/layout'
+import { loadStatuses } from './components/native'
 import PlacePicker from './components/PlacePicker'
 import { buildTree, MAJOR } from './components/tree'
-import type { Leaf, Place, Status, Taxon, TreeNode } from './components/types'
+import type {
+  Leaf,
+  Place,
+  Status,
+  StatusKind,
+  Taxon,
+  TreeNode,
+} from './components/types'
 import {
   BACKGROUND,
   createTreeView,
@@ -203,6 +210,13 @@ const Results = styled.div`
   @media (max-width: 700px) {
     right: auto;
     left: 0;
+  }
+`
+const Credits = styled.p`
+  font-size: 13px;
+
+  a {
+    color: inherit;
   }
 `
 const Legend = styled.ul`
@@ -406,14 +420,14 @@ const search = (tree: Tree, query: string) => {
     .slice(0, 30)
 }
 
-const FlagIcon = ({ kind }: { kind: Status['kind'] }) => {
-  const { fill, line, shape, mark } = FLAGS[kind]
+const FlagIcon = ({ kind }: { kind: StatusKind }) => {
+  const { fill, line, shape, mark, outline } = FLAGS[kind]
   return (
     <svg viewBox="-12 -12 24 24" aria-hidden="true">
       <path
         d={shape}
         fill={fill}
-        stroke={kind === 'wider' ? line : 'none'}
+        stroke={outline ? line : 'none'}
         strokeWidth="1.5"
       />
       <path d={mark} fill="none" stroke={line} strokeWidth="2.4" />
@@ -422,36 +436,44 @@ const FlagIcon = ({ kind }: { kind: Status['kind'] }) => {
 }
 
 const FlagLegend = ({ tree, place }: { tree: Tree; place: Place }) => {
-  const count = (kind?: Status['kind']) =>
+  const count = (kind?: StatusKind) =>
     tree.nodes.filter((n) => n.leaf && n.status?.kind === kind).length
-  const rows: [Status['kind'] | undefined, string][] = [
+  const rows: [StatusKind | undefined, string][] = [
     ['native', 'Native'],
     ['wider', 'Native to a wider area'],
     ['introduced', 'Not native'],
+    ['naturalized', 'Naturalized'],
+    ['invasive', 'Invasive'],
     [undefined, 'No record'],
   ]
   return (
     <Legend aria-label={`Native status in ${place.display_name}`}>
-      {rows.map(([kind, text]) => (
-        <li key={text}>
-          {kind && <FlagIcon kind={kind} />}
-          {text}
-          <b>{count(kind)}</b>
-        </li>
-      ))}
+      {rows.map(
+        ([kind, text]) =>
+          count(kind) > 0 && (
+            <li key={text}>
+              {kind && <FlagIcon kind={kind} />}
+              {text}
+              <b>{count(kind)}</b>
+            </li>
+          )
+      )}
     </Legend>
   )
 }
 
 const statusText = (status: Status | undefined, place: Place) => {
   const here = place.display_name
-  if (!status) return `iNaturalist has no native status for ${here}`
-  if (status.kind === 'native') return `Native to ${here}`
-  if (status.kind === 'wider')
-    return `Native to ${status.place}. Not confirmed for ${here}`
-  return status.place === here
-    ? `Not native to ${here}`
-    : `Not native to ${here} (listed as introduced for ${status.place})`
+  if (!status) return `No native status found for ${here}.`
+  const there = status.place
+  const text = {
+    native: `Native to ${there}`,
+    wider: `Native to ${there}, but not recorded as native to ${here}`,
+    introduced: `Not native: introduced in ${there}`,
+    naturalized: `Not native: naturalized in ${there}`,
+    invasive: `Not native: invasive in ${there}`,
+  }[status.kind]
+  return `${text} (${status.source}).${status.note ? ` ${status.note}.` : ''}`
 }
 
 const NodeDetails = ({
@@ -692,11 +714,11 @@ const TreeOfLife = () => {
     if (!data || !place) return undefined
     let live = true
     setFlagNote(`Checking what's native to ${place.display_name}`)
-    loadStatuses(data.user, place)
-      .then((statuses) => {
+    loadStatuses(data.user, data.leaves, place)
+      .then(({ statuses, missing }) => {
         if (!live) return
         setFlagged({ place, statuses })
-        setFlagNote('')
+        setFlagNote(missing)
       })
       .catch(() => {
         if (live)
@@ -755,7 +777,19 @@ const TreeOfLife = () => {
               : 'Tree of Life'}
           </h1>
           {tree && <p>{summary(tree)}</p>}
-          {tree && flagged && <FlagLegend tree={tree} place={flagged.place} />}
+          {tree && flagged && (
+            <>
+              <FlagLegend tree={tree} place={flagged.place} />
+              <Credits>
+                Status from{' '}
+                <a href="https://explorer.natureserve.org">
+                  NatureServe Explorer
+                </a>
+                , <a href="https://doi.org/10.5066/P9KFFTOD">US-RIIS</a> and{' '}
+                <a href={INAT}>iNaturalist</a>
+              </Credits>
+            </>
+          )}
           {flagNote && <p role="status">{flagNote}</p>}
           {focused && (
             <button type="button" onClick={() => plant(tree, null)}>

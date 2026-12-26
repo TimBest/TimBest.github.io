@@ -19,13 +19,27 @@ export type Leaf = Taxon & { obs: number }
 
 export interface Place {
   id: number
+  name: string
   display_name: string
   admin_level: number | null
   ancestor_place_ids: number[] | null
 }
 
-// native: listed for the chosen place. wider: only listed as native for a larger area around it.
-export type Status = { kind: 'native' | 'wider' | 'introduced'; place: string }
+// native: to the chosen place, or the state it is in.
+// wider: only to the country around it.
+// naturalized and invasive are introduced species that US-RIIS says more about.
+export type StatusKind =
+  | 'native'
+  | 'wider'
+  | 'introduced'
+  | 'naturalized'
+  | 'invasive'
+export interface Status {
+  kind: StatusKind
+  place: string // where the source says so
+  source: string
+  note?: string
+}
 
 export interface TreeNode {
   id: number | string

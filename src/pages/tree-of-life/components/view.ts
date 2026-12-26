@@ -1,6 +1,6 @@
 import { LEAF_R, SLOT } from './layout'
 import { label, photoUrl, shortLabel } from './labels'
-import type { Status, TreeNode } from './types'
+import type { StatusKind, TreeNode } from './types'
 
 export const FONT = '"Barlow Condensed", sans-serif'
 export const FONT_SMALL = '"Barlow Semi Condensed", sans-serif'
@@ -14,28 +14,44 @@ interface Camera {
   y: number
   k: number
 }
-// Shape as well as colour tells the flags apart: tick, hollow tick, diamond with a bar.
+const DISC = 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z'
+const DIAMOND = 'M0 -11L11 0L0 11L-11 0z'
+// Shape as well as colour tells the flags apart: ticks for native, diamonds for not.
 export const FLAGS: Record<
-  Status['kind'],
-  { fill: string; line: string; shape: string; mark: string }
+  StatusKind,
+  { fill: string; line: string; shape: string; mark: string; outline?: boolean }
 > = {
   native: {
     fill: LIGHT,
     line: '#1c7a3c',
-    shape: 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z',
+    shape: DISC,
     mark: 'M-4 .5L-1 3.5L4.5 -3',
   },
   wider: {
     fill: DARK,
     line: LIGHT,
-    shape: 'M-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0z',
+    shape: DISC,
     mark: 'M-4 .5L-1 3.5L4.5 -3',
+    outline: true,
   },
   introduced: {
-    fill: '#ff6b3d',
-    line: DARK,
-    shape: 'M0 -11L11 0L0 11L-11 0z',
+    fill: DARK,
+    line: '#ffab6b',
+    shape: DIAMOND,
     mark: 'M-4 0H4',
+    outline: true,
+  },
+  naturalized: {
+    fill: '#ffab6b',
+    line: DARK,
+    shape: DIAMOND,
+    mark: 'M-4 0H4',
+  },
+  invasive: {
+    fill: '#f0442e',
+    line: '#fff',
+    shape: DIAMOND,
+    mark: 'M0 -5.5V1M0 4V5',
   },
 }
 
@@ -69,7 +85,7 @@ export function createTreeView(
   const invalidate = () => {
     dirty = true
   }
-  const flags = (Object.keys(FLAGS) as Status['kind'][]).map(
+  const flags = (Object.keys(FLAGS) as StatusKind[]).map(
     (kind) =>
       [
         kind,
@@ -77,7 +93,7 @@ export function createTreeView(
         new Path2D(FLAGS[kind].mark),
       ] as const
   )
-  function drawFlag(kind: Status['kind'], x: number, y: number, s: number) {
+  function drawFlag(kind: StatusKind, x: number, y: number, s: number) {
     const [, shape, mark] = flags.find((f) => f[0] === kind)!
     cx.save()
     cx.translate(x, y)
@@ -88,7 +104,7 @@ export function createTreeView(
     cx.fillStyle = FLAGS[kind].fill
     cx.fill(shape)
     cx.strokeStyle = FLAGS[kind].line
-    if (kind === 'wider') {
+    if (FLAGS[kind].outline) {
       cx.lineWidth = 1.5
       cx.stroke(shape)
     }
