@@ -52,7 +52,6 @@ export interface TreeNode {
   parent: TreeNode | null
   top?: boolean // the node the whole drawing grows from
   leaf?: boolean
-  twig?: boolean // unnamed fork inside a crowded group
   common?: string
   anc?: number[]
   photo?: Photo | null

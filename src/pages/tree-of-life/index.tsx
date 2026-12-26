@@ -413,7 +413,6 @@ const search = (tree: Tree, query: string) => {
   return tree.nodes
     .filter(
       (n) =>
-        !n.twig &&
         n !== tree.root &&
         (label(n).toLowerCase().includes(q) || n.name.toLowerCase().includes(q))
     )
@@ -611,7 +610,7 @@ const TreeOfLife = () => {
 
       const unnamed = new Map(
         nodes
-          .filter((n) => !n.leaf && !n.twig && n.rank !== 'root' && !n.common)
+          .filter((n) => !n.leaf && n.rank !== 'root' && !n.common)
           .map((n) => [n.id, n])
       )
       // The tree works without common names, so a failure here is not shown.

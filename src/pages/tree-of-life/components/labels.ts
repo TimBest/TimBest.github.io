@@ -16,7 +16,7 @@ const trim = (n: TreeNode) =>
 export const shortLabel = (n: TreeNode) => {
   const t = trim(n)
   for (let p = n.parent; p; p = p.parent)
-    if (!p.twig && p.rank !== 'root' && trim(p) === t) return n.name
+    if (p.rank !== 'root' && trim(p) === t) return n.name
   return t
 }
 export const photoUrl = (n: TreeNode, size: string) =>

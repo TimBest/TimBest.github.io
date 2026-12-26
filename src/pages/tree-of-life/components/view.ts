@@ -55,6 +55,8 @@ export const FLAGS: Record<
   },
 }
 
+const LEAF_TEXT = 0.8 // zoom at which names fit under the photos
+
 export type TreeView = ReturnType<typeof createTreeView>
 
 // Draws the tree on a canvas and handles moving around in it.
@@ -331,7 +333,7 @@ export function createTreeView(
         cx.setLineDash([])
         if (n.status && e === 1)
           drawFlag(n.status.kind, n.x + r * 0.74, n.y - r * 0.74, 1.35 * grow)
-        if (k > 0.5 && e === 1) {
+        if (k >= LEAF_TEXT && e === 1) {
           cx.font = `500 12.5px ${FONT_SMALL}`
           if (n.leafText?.key !== label(n))
             n.leafText = { key: label(n), lines: wrap(label(n), 104, 2) }
@@ -350,12 +352,12 @@ export function createTreeView(
         cx.beginPath()
         cx.arc(n.x, n.y, r, 0, 7)
         cx.fill()
-        if (hot && !n.twig) {
+        if (hot) {
           cx.strokeStyle = '#fff'
           cx.lineWidth = 4
           cx.stroke()
         }
-        if (n.twig || e < 1) continue
+        if (e < 1) continue
         const t = groupText(n)
         n.shown = t.size * k >= 7.5
         if (n.shown) {
@@ -376,21 +378,15 @@ export function createTreeView(
         }
       }
     }
-    // Zoomed out, the largest groups get map-style labels at a readable size.
+    // Zoomed out, names are drawn map-style at a readable size wherever there is room:
+    // groups first, largest to smallest, then species.
     cx.setTransform(dpr, 0, 0, dpr, 0, 0)
     const used: Box[] = []
-    if (age > 1200)
-      for (const n of byCount) {
-        if (n.shown || used.length > 26) continue
-        const x = n.x * k + V.x,
-          y = n.y * k + V.y
-        if (x < 0 || y < 0 || x > W || y > H) continue
-        const s =
-          n.lvl === 70 || n === root ? 18 : n.n > root.n * 0.06 ? 15 : 13
-        cx.font = `600 ${s}px ${FONT}`
-        const t = shortLabel(n),
-          w = cx.measureText(t).width / 2 + 5,
-          b: Box = [x - w, y - s * 0.7, x + w, y + s * 0.7]
+    const place = (lines: string[], s: number, x: number, ys: number[]) => {
+      const w = Math.max(...lines.map((l) => cx.measureText(l).width)) / 2 + 3,
+        h = (lines.length * s) / 2 + 1
+      for (const y of ys) {
+        const b: Box = [x - w, y - h, x + w, y + h]
         if (
           used.some(
             (u) => u[0] < b[2] && u[2] > b[0] && u[1] < b[3] && u[3] > b[1]
@@ -398,13 +394,53 @@ export function createTreeView(
         )
           continue
         used.push(b)
-        cx.lineWidth = 5
-        cx.strokeStyle = BACKGROUND
-        cx.strokeText(t, x, y)
-        cx.fillStyle = '#fff'
-        cx.fillText(t, x, y)
+        lines.forEach((l, i) => {
+          const ly = y + (i - (lines.length - 1) / 2) * s
+          cx.strokeText(l, x, ly)
+          cx.fillText(l, x, ly)
+        })
+        return
       }
-    if (hover && (hover.leaf ? k <= 0.5 : !hover.shown)) {
+    }
+    if (age > 1200) {
+      cx.strokeStyle = BACKGROUND
+      cx.fillStyle = '#fff'
+      cx.lineWidth = 5
+      for (const n of byCount) {
+        const x = n.x * k + V.x,
+          y = n.y * k + V.y,
+          r = n.r * k
+        if (x < 0 || y < 0 || x > W || y > H) continue
+        if (n.shown) {
+          used.push([x - r * 0.8, y - r * 0.6, x + r * 0.8, y + r * 0.6])
+          continue
+        }
+        const s =
+          n.lvl === 70 || n === root ? 18 : n.n > root.n * 0.06 ? 15 : 13
+        cx.font = `600 ${s}px ${FONT}`
+        place([shortLabel(n)], s, x, [y, y + r + s * 0.6, y - r - s * 0.6])
+      }
+      if (k > 0.3 && k < LEAF_TEXT) {
+        const s = 11
+        cx.font = `500 ${s}px ${FONT}`
+        cx.lineWidth = 3.5
+        cx.fillStyle = LIGHT
+        for (const n of nodes) {
+          if (!n.leaf) continue
+          const x = n.x * k + V.x,
+            y = n.y * k + V.y
+          if (x < 0 || y < 0 || x > W || y > H) continue
+          const lines = wrap(label(n), Math.max(48, SLOT * 2 * k), 2)
+          const r = LEAF_R * grow * k
+          place(lines, s, x, [
+            y + r + s * 0.4,
+            y + r + s * 1.2,
+            y - r - s * 0.4,
+          ])
+        }
+      }
+    }
+    if (hover && (hover.leaf ? k < LEAF_TEXT : !hover.shown)) {
       const x = hover.x * k + V.x,
         y = hover.y * k + V.y - (hover.leaf ? LEAF_R * 1.5 : hover.r) * k - 18
       cx.font = `600 17px ${FONT}`
@@ -454,7 +490,7 @@ export function createTreeView(
       slack = 4 / V.k
     for (let i = nodes.length; i--; ) {
       const n = nodes[i]
-      if (!n.twig && Math.hypot(n.x - x, n.y - y) < n.r + slack) return n
+      if (Math.hypot(n.x - x, n.y - y) < n.r + slack) return n
     }
     return null
   }
@@ -585,7 +621,7 @@ export function createTreeView(
     show(r: TreeNode, ns: TreeNode[]) {
       root = r
       nodes = ns
-      byCount = ns.filter((n) => !n.leaf && !n.twig).sort((a, b) => b.n - a.n)
+      byCount = ns.filter((n) => !n.leaf).sort((a, b) => b.n - a.n)
       bounds = boxOf(r)
       V = fitTo(bounds)
       fitK = V.k

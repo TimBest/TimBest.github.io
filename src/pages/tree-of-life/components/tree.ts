@@ -27,6 +27,7 @@ const COLORS: Record<number, string> = {
   20978: '#e29a4b',
 }
 const MIN_GROUP = 3 // a pair of species joins the next group up instead of getting its own circle
+const CROWDED = 7 // more branches than this and a group is split further
 
 // Keep a group only where the species actually split.
 const node = (n: Partial<TreeNode>) =>
@@ -118,6 +119,47 @@ export function buildTree(
     return n
   }
   squash(root)
+  // A crowded group is split by the ranks in between, like suborder or tribe.
+  // Every fork is a real group with a name; finds that share none stay where they are.
+  const split = (n: TreeNode) => {
+    while (n.rank !== 'root' && n.kids.length > CROWDED) {
+      const within = new Map<number, TreeNode[]>()
+      for (const k of n.kids)
+        for (const a of k.anc!.slice(k.anc!.indexOf(Number(n.id)) + 1))
+          if (a !== k.id && info.has(a))
+            within.set(a, [...(within.get(a) || []), k])
+      let best: [Taxon, TreeNode[]] | null = null
+      for (const [a, kids] of within) {
+        if (kids.length < 2 || kids.length === n.kids.length) continue
+        const t = info.get(a)!
+        // The most finds; for the same finds, a main rank, then the closest group.
+        const better =
+          !best ||
+          kids.length > best[1].length ||
+          (kids.length === best[1].length &&
+            (MAJOR[t.rank_level] || !MAJOR[best[0].rank_level]))
+        if (better) best = [t, kids]
+      }
+      if (!best) break
+      const [t, kids] = best,
+        anc = kids[0].anc!
+      n.kids = [
+        ...n.kids.filter((k) => !kids.includes(k)),
+        node({
+          id: t.id,
+          name: t.name,
+          common: t.preferred_common_name,
+          rank: t.rank,
+          lvl: t.rank_level,
+          anc: anc.slice(0, anc.indexOf(t.id) + 1),
+          kids,
+          n: kids.reduce((s, k) => s + k.n, 0),
+        }),
+      ]
+    }
+    n.kids.forEach(split)
+  }
+  split(root)
   const paint = (n: TreeNode, p: TreeNode | null) => {
     n.parent = p
     n.color = p ? p.color : '#8b9fa3'
