@@ -1,0 +1,110 @@
+import { LIFE } from './inaturalist'
+import type { Leaf, Taxon, TreeNode } from './types'
+
+export const MAJOR: Record<number, string> = {
+  70: 'kingdom',
+  60: 'phylum',
+  50: 'class',
+  40: 'order',
+  30: 'family',
+  20: 'genus',
+}
+// Nearest listed ancestor decides the colour.
+const COLORS: Record<number, string> = {
+  1: '#5fa8cc',
+  47126: '#5cc05e',
+  47170: '#b7a47a',
+  48222: '#4fb3a2',
+  47686: '#cf8f5a',
+  67333: '#8b9fa3',
+  151817: '#9aa6c4',
+  131236: '#c98aa9',
+  40151: '#d3a62f',
+  3: '#ee8a76',
+  26036: '#dd6450',
+  47120: '#a874b0',
+  47115: '#7f8fdc',
+  20978: '#e29a4b',
+}
+const MIN_GROUP = 3 // a pair of species joins the next group up instead of getting its own circle
+
+// Keep a group only where the species actually split.
+const node = (n: Partial<TreeNode>) =>
+  ({
+    kids: [],
+    parent: null,
+    color: '',
+    n: 0,
+    x: 0,
+    y: 0,
+    r: 0,
+    w: 0,
+    depth: 0,
+    ...n,
+  }) as TreeNode
+
+export function buildTree(leaves: Leaf[], info: Map<number, Taxon>) {
+  const root = node({ id: LIFE, name: 'Life', rank: 'root', lvl: 100 }),
+    groups = new Map<number, TreeNode>()
+  for (const l of leaves) {
+    let at = root
+    const lin: NonNullable<TreeNode['lin']> = []
+    for (const a of l.ancestor_ids) {
+      if (a === LIFE || a === l.id) continue
+      const t = info.get(a)
+      if (!t) continue
+      lin.push({ rank: t.rank, name: t.name, lvl: t.rank_level })
+      if (!MAJOR[t.rank_level] || t.rank_level <= l.rank_level) continue
+      let k = groups.get(a)
+      if (!k) {
+        k = node({
+          id: a,
+          name: t.name,
+          common: t.preferred_common_name,
+          rank: t.rank,
+          lvl: t.rank_level,
+          anc: l.ancestor_ids.slice(0, l.ancestor_ids.indexOf(a) + 1),
+        })
+        groups.set(a, k)
+        at.kids.push(k)
+      }
+      at = k
+    }
+    // A coarse ID that is itself a kingdom still hangs from the root.
+    at.kids.push(
+      node({
+        leaf: true,
+        id: l.id,
+        name: l.name,
+        common: l.preferred_common_name,
+        rank: l.rank,
+        lvl: l.rank_level,
+        photo: l.default_photo,
+        obs: l.obs,
+        lin,
+        anc: l.ancestor_ids,
+        n: 1,
+      })
+    )
+  }
+  const squash = (n: TreeNode): TreeNode => {
+    if (n.leaf) return n
+    n.kids = n.kids.map(squash)
+    if (n.kids.length === 1 && n.rank !== 'root' && n.lvl !== 70)
+      return n.kids[0]
+    n.kids = n.kids.flatMap((k) =>
+      !k.leaf && k.lvl !== 70 && k.n < MIN_GROUP ? k.kids : [k]
+    )
+    n.n = n.kids.reduce((s, k) => s + k.n, 0)
+    return n
+  }
+  squash(root)
+  const paint = (n: TreeNode, p: TreeNode | null) => {
+    n.parent = p
+    n.color = p && p.rank !== 'root' ? p.color : '#8b9fa3'
+    if (n.anc) for (const a of n.anc) if (COLORS[a]) n.color = COLORS[a]
+    if (!n.leaf) n.kids.forEach((k) => paint(k, n))
+  }
+  paint(root, null)
+  return root
+}

@@ -1,0 +1,46 @@
+export interface Photo {
+  url?: string
+  square_url?: string
+  attribution?: string
+}
+
+// The parts of an iNaturalist taxon this page uses.
+export interface Taxon {
+  id: number
+  name: string
+  rank: string
+  rank_level: number
+  preferred_common_name?: string
+  ancestor_ids: number[]
+  default_photo?: Photo | null
+}
+
+export type Leaf = Taxon & { obs: number }
+
+export interface TreeNode {
+  id: number | string
+  name: string
+  rank: string
+  lvl: number
+  n: number // finds at or below this node
+  color: string
+  kids: TreeNode[]
+  parent: TreeNode | null
+  leaf?: boolean
+  twig?: boolean // unnamed fork inside a crowded group
+  common?: string
+  anc?: number[]
+  photo?: Photo | null
+  obs?: number
+  lin?: { rank: string; name: string; lvl: number }[]
+  // layout
+  x: number
+  y: number
+  r: number
+  w: number
+  depth: number
+  // text measured once, then reused
+  shown?: boolean
+  groupText?: { key: string; size: number; lines: string[] }
+  leafText?: { key: string; lines: string[] }
+}
