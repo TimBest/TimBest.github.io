@@ -8,12 +8,13 @@ import {
   ApiError,
   fetchTaxa,
   loadPlace,
+  loadPlaces,
   loadUser,
 } from './components/inaturalist'
 import { cap, label, photoUrl, shortLabel } from './components/labels'
 import { layoutTree } from './components/layout'
 import { loadStatuses } from './components/native'
-import PlacePicker from './components/PlacePicker'
+import PlacePicker, { type FoundPlaces } from './components/PlacePicker'
 import { buildTree, MAJOR } from './components/tree'
 import type {
   Leaf,
@@ -197,6 +198,9 @@ const Results = styled.div`
   }
   button:hover,
   button:focus {
+    background: #25383a;
+  }
+  button[aria-current] {
     background: #25383a;
   }
   i,
@@ -579,6 +583,11 @@ const TreeOfLife = () => {
   const [picked, setPicked] = React.useState<TreeNode | null>(null)
   const [query, setQuery] = React.useState('')
   const [place, setPlace] = React.useState<Place | null>(null)
+  const [asked, setAsked] = React.useState('')
+  const [places, setPlaces] = React.useState<FoundPlaces>({
+    places: [],
+    note: '',
+  })
   const [flagged, setFlagged] = React.useState<Flagged | null>(null)
   const [flagNote, setFlagNote] = React.useState('')
   // Group names are filled in on the nodes after the first draw.
@@ -654,6 +663,7 @@ const TreeOfLife = () => {
     pick(null)
     view.current?.clear()
     focus.current = focusId
+    setAsked(user)
     setFlagNote('')
     say(`Asking iNaturalist for ${user}'s species`)
     try {
@@ -740,6 +750,31 @@ const TreeOfLife = () => {
   React.useEffect(() => {
     if (tree) view.current?.show(tree.root, tree.nodes)
   }, [tree])
+
+  // The places to choose from: only those this user has observed in.
+  React.useEffect(() => {
+    if (!asked) return undefined
+    let live = true
+    setPlaces({ places: [], note: 'Reading where the observations are…' })
+    loadPlaces(asked, (found, reading, capped) => {
+      if (live)
+        setPlaces({
+          places: found,
+          note: reading
+            ? 'Reading where the observations are…'
+            : capped
+              ? 'Places from the latest 5,000 observations.'
+              : '',
+        })
+      return live
+    }).catch(() => {
+      if (live)
+        setPlaces((now) => ({ ...now, note: "Couldn't load every place." }))
+    })
+    return () => {
+      live = false
+    }
+  }, [asked])
 
   // Native status for the chosen place.
   React.useEffect(() => {
@@ -862,7 +897,12 @@ const TreeOfLife = () => {
           )}
         </Field>
         <Field $wide>
-          <PlacePicker place={place} onChange={choosePlace} List={Results} />
+          <PlacePicker
+            place={place}
+            found={places}
+            onChange={choosePlace}
+            List={Results}
+          />
         </Field>
         <Field>
           <form

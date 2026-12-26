@@ -1,7 +1,8 @@
-import type { Leaf, Place, Taxon } from './types'
+import type { FoundPlace, Leaf, Place, Taxon } from './types'
 
 export const LIFE = 48460
 const API = 'https://api.inaturalist.org/v1'
+const API2 = 'https://api.inaturalist.org/v2' // can return only the fields asked for
 const locale = () => encodeURIComponent(navigator.language || 'en')
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
@@ -13,11 +14,11 @@ export class ApiError extends Error {
     super(message)
   }
 }
-export async function api(path: string, tries = 3) {
+export async function api(path: string, tries = 3, base = API) {
   for (let i = 0; ; i++) {
     let r: Response | undefined
     try {
-      r = await fetch(API + path)
+      r = await fetch(base + path)
     } catch (e) {
       if (i >= tries)
         throw new ApiError(
@@ -97,11 +98,50 @@ export async function loadUser(
 // Standard places (country, state, county, park) carry checklists; most user-drawn ones don't.
 export const useful = (p: Place) => p.admin_level !== null && p.admin_level >= 0
 
-export async function searchPlaces(query: string): Promise<Place[]> {
-  const d = await api(
-    `/places/autocomplete?q=${encodeURIComponent(query)}&per_page=30`
-  )
-  return d.results.filter(useful).slice(0, 12)
+const PLACE_PAGES = 25 // of 200 observations, so big accounts don't load for minutes
+
+// Every standard place someone has observed in, with how often. Reports after each page.
+export async function loadPlaces(
+  user: string,
+  report: (places: FoundPlace[], reading: boolean, capped: boolean) => boolean
+) {
+  const counts = new Map<number, number>()
+  const places = new Map<number, Place>()
+  let below = ''
+  for (let page = 1; ; page++) {
+    const d = await api(
+      `/observations?user_id=${encodeURIComponent(user)}&per_page=200&order_by=id&order=desc${below}` +
+        '&fields=(id:!t,place_ids:!t,taxon:(id:!t))',
+      3,
+      API2
+    )
+    const fresh: number[] = []
+    for (const o of d.results) {
+      if (!o.taxon) continue // not on the tree
+      for (const id of o.place_ids || []) {
+        if (!counts.has(id)) fresh.push(id)
+        counts.set(id, (counts.get(id) || 0) + 1)
+      }
+    }
+    for (let i = 0; i < fresh.length; i += 200) {
+      const ids = fresh.slice(i, i + 200)
+      const found = await api(
+        `/places/${ids.join(',')}?per_page=200` +
+          '&fields=(id:!t,name:!t,display_name:!t,admin_level:!t,ancestor_place_ids:!t)',
+        3,
+        API2
+      )
+      for (const p of found.results) if (useful(p)) places.set(p.id, p)
+    }
+    const more = d.total_results > d.results.length && d.results.length > 0
+    const list = [...places.values()].map((p) => ({
+      ...p,
+      count: counts.get(p.id)!,
+    }))
+    const reading = more && page < PLACE_PAGES
+    if (!report(list, reading, more && !reading) || !reading) return
+    below = `&id_below=${d.results[d.results.length - 1].id}`
+  }
 }
 export async function placesNear(lat: number, lng: number): Promise<Place[]> {
   const d = await api(

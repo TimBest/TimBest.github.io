@@ -25,6 +25,8 @@ export interface Place {
   ancestor_place_ids: number[] | null
 }
 
+export type FoundPlace = Place & { count: number } // observations made there
+
 // native: to the chosen place, or the state it is in.
 // wider: only to the country around it.
 // naturalized and invasive are introduced species that US-RIIS says more about.
