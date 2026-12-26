@@ -383,6 +383,7 @@ const Details = styled.aside`
 
 interface Data {
   user: string
+  place: Place | null // only what was found here
   leaves: Leaf[]
   info: Map<number, Taxon>
 }
@@ -396,7 +397,7 @@ interface Flagged {
   statuses: Map<number, Status>
 }
 
-const summary = ({ nodes }: Tree) => {
+const summary = ({ nodes, place }: Tree) => {
   const leaves = nodes.filter((n) => n.leaf)
   const species = leaves.filter((l) => l.lvl <= 10).length
   const broader = leaves.length - species
@@ -404,7 +405,8 @@ const summary = ({ nodes }: Tree) => {
     `${species.toLocaleString()} species` +
     (broader
       ? ` and ${broader.toLocaleString()} identified only to a broader group`
-      : '')
+      : '') +
+    (place ? `, found in ${place.display_name}` : '')
   )
 }
 
@@ -482,13 +484,15 @@ const statusText = (status: Status | undefined, place: Place) => {
 const NodeDetails = ({
   node,
   user,
+  found,
   place,
   onFocus,
   onClose,
 }: {
   node: TreeNode
   user: string
-  place?: Place
+  found: Place | null // where the finds shown were made
+  place?: Place // where the native status is for, once known
   onFocus: (id: number | null) => void
   onClose: () => void
 }) => {
@@ -508,6 +512,7 @@ const NodeDetails = ({
         {node.leaf ? (
           <p>
             {obs.toLocaleString()} observation{obs === 1 ? '' : 's'}
+            {found && ` in ${found.display_name}`}
             {node.lvl > 10 && `. Identified to ${node.rank} so far`}
           </p>
         ) : (
@@ -538,7 +543,7 @@ const NodeDetails = ({
           </dl>
         )}
         <a
-          href={`${INAT}/observations?user_id=${encodeURIComponent(user)}&taxon_id=${node.id}&place_id=any`}
+          href={`${INAT}/observations?user_id=${encodeURIComponent(user)}&taxon_id=${node.id}&place_id=${found?.id || 'any'}`}
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -565,6 +570,8 @@ const TreeOfLife = () => {
   const kingdoms = React.useRef<HTMLElement>(null)
   const view = React.useRef<TreeView | null>(null)
   const run = React.useRef(0)
+  const focus = React.useRef<number | null>(null)
+  const loaded = React.useRef(new Map<string, Data>())
   const [name, setName] = React.useState(DEFAULT_USER)
   const [data, setData] = React.useState<Data | null>(null)
   const [tree, setTree] = React.useState<Tree | null>(null)
@@ -590,6 +597,7 @@ const TreeOfLife = () => {
   const plant = async (from: Data, focusId: number | null) => {
     const me = ++run.current
     const stale = () => me !== run.current || !view.current
+    focus.current = focusId
     setTree(null)
     pick(null)
     view.current?.clear()
@@ -600,9 +608,9 @@ const TreeOfLife = () => {
         document.fonts.load(`500 12px ${FONT_SMALL}`),
       ]).catch(() => undefined)
       if (stale()) return
-      const focus = focusId === null ? undefined : from.info.get(focusId)
-      const root = buildTree(from.leaves, from.info, focus)
-      const branches = root.kids.filter((n) => !focus || !n.leaf)
+      const top = focusId === null ? undefined : from.info.get(focusId)
+      const root = buildTree(from.leaves, from.info, top)
+      const branches = root.kids.filter((n) => !top || !n.leaf)
       const nodes = await layoutTree(root, view.current!.aspect(), stale)
       if (!nodes || stale()) return
       setTree({ ...from, root, nodes, branches })
@@ -632,7 +640,11 @@ const TreeOfLife = () => {
     }
   }
 
-  const grow = async (user: string, focusId: number | null = null) => {
+  const grow = async (
+    user: string,
+    where: Place | null,
+    focusId: number | null = null
+  ) => {
     const me = ++run.current
     const say = (text: string) => {
       if (me === run.current) setMessage(text)
@@ -641,20 +653,32 @@ const TreeOfLife = () => {
     setTree(null)
     pick(null)
     view.current?.clear()
+    focus.current = focusId
+    setFlagNote('')
     say(`Asking iNaturalist for ${user}'s species`)
     try {
-      const { leaves, info } = await loadUser(user, say)
+      const key = `${user}/${where?.id}`
+      const found = loaded.current.get(key) || {
+        user,
+        place: where,
+        ...(await loadUser(user, where, say)),
+      }
       if (me !== run.current) return
+      const { leaves } = found
       if (!leaves.length) {
-        say(`${user} has no observations with an identification yet.`)
+        say(
+          where
+            ? `${user} has no finds in ${where.display_name}.`
+            : `${user} has no observations with an identification yet.`
+        )
         return
       }
-      const loaded = { user, leaves, info }
-      setData(loaded)
+      loaded.current.set(key, found)
+      setData(found)
       const below = leaves.some(
         (l) => l.id !== focusId && l.ancestor_ids.includes(focusId!)
       )
-      plant(loaded, below ? focusId : null)
+      plant(found, below ? focusId : null)
     } catch (e) {
       const status = e instanceof ApiError ? e.status : undefined
       say(
@@ -683,12 +707,19 @@ const TreeOfLife = () => {
     const params = new URLSearchParams(window.location.search)
     const user = params.get('user') || DEFAULT_USER
     setName(user)
-    grow(user, Number(params.get('taxon')) || null)
+    const taxon = Number(params.get('taxon')) || null
     const placeId = params.get('place')
-    if (placeId)
+    if (placeId) {
+      const me = run.current
       loadPlace(placeId)
-        .then((p) => p && setPlace((now) => now || p))
-        .catch(() => setFlagNote("Couldn't load the location in this link."))
+        .catch(() => undefined)
+        .then((p) => {
+          if (me !== run.current) return // something else was chosen meanwhile
+          setPlace(p || null)
+          grow(user, p || null, taxon)
+          if (!p) setFlagNote("Couldn't load the location in this link.")
+        })
+    } else grow(user, null, taxon)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') pick(null)
     }
@@ -713,7 +744,7 @@ const TreeOfLife = () => {
   // Native status for the chosen place.
   React.useEffect(() => {
     setFlagged(null)
-    setFlagNote('')
+    const place = data?.place
     if (!data || !place) return undefined
     let live = true
     setFlagNote(`Checking what's native to ${place.display_name}`)
@@ -730,7 +761,7 @@ const TreeOfLife = () => {
     return () => {
       live = false
     }
-  }, [data, place])
+  }, [data])
 
   React.useEffect(() => {
     if (!tree) return
@@ -746,14 +777,19 @@ const TreeOfLife = () => {
     const params = new URLSearchParams()
     if (tree.user !== DEFAULT_USER) params.set('user', tree.user)
     if (tree.root.rank !== 'root') params.set('taxon', String(tree.root.id))
-    if (place) params.set('place', String(place.id))
+    if (tree.place) params.set('place', String(tree.place.id))
     const search = params.toString()
     window.history.replaceState(
       window.history.state,
       '',
       window.location.pathname + (search && `?${search}`)
     )
-  }, [tree, place])
+  }, [tree])
+
+  const choosePlace = (next: Place | null) => {
+    setPlace(next)
+    grow(tree?.user || name.trim() || DEFAULT_USER, next, focus.current)
+  }
 
   const focused = !!tree && tree.root.rank !== 'root'
   const results = tree && query.trim().length > 1 ? search(tree, query) : null
@@ -826,13 +862,13 @@ const TreeOfLife = () => {
           )}
         </Field>
         <Field $wide>
-          <PlacePicker place={place} onChange={setPlace} List={Results} />
+          <PlacePicker place={place} onChange={choosePlace} List={Results} />
         </Field>
         <Field>
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              if (name.trim()) grow(name.trim())
+              if (name.trim()) grow(name.trim(), place)
             }}
           >
             <input
@@ -885,6 +921,7 @@ const TreeOfLife = () => {
         <NodeDetails
           node={picked}
           user={tree.user}
+          found={tree.place}
           place={flagged?.place}
           onFocus={(id) => plant(tree, id)}
           onClose={() => pick(null)}

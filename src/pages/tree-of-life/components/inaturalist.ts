@@ -46,11 +46,19 @@ export async function fetchTaxa(
     if (i + 30 < ids.length) await sleep(600)
   }
 }
-export async function loadUser(user: string, say: (text: string) => void) {
+// Everything someone has found, or only what they found in one place.
+export async function loadUser(
+  user: string,
+  place: Place | null,
+  say: (text: string) => void
+) {
+  const whose =
+    `user_id=${encodeURIComponent(user)}` +
+    (place ? `&place_id=${place.id}` : '')
   const leaves: Leaf[] = []
   for (let page = 1, total = 1; leaves.length < total; page++) {
     const d = await api(
-      `/observations/species_counts?user_id=${encodeURIComponent(user)}&per_page=500&page=${page}&locale=${locale()}`
+      `/observations/species_counts?${whose}&per_page=500&page=${page}&locale=${locale()}`
     )
     total = d.total_results
     if (!d.results.length) break
@@ -68,9 +76,7 @@ export async function loadUser(user: string, say: (text: string) => void) {
   if (leaves.length) {
     say("Working out how they're related")
     try {
-      const d = await api(
-        `/observations/taxonomy?user_id=${encodeURIComponent(user)}`
-      )
+      const d = await api(`/observations/taxonomy?${whose}`)
       for (const t of d.results) info.set(t.id, t)
     } catch (e) {
       /* the per-taxon lookup below fills any gap */

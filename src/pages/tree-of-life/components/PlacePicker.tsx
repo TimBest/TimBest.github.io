@@ -95,8 +95,8 @@ const PlacePicker = ({ place, onChange, List }: Props) => {
       }}
     >
       <input
-        placeholder="Location for native status"
-        aria-label="Location for native status"
+        placeholder="Location"
+        aria-label="Location"
         autoComplete="off"
         value={text}
         onFocus={(e) => {

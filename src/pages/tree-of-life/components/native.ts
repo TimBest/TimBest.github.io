@@ -137,7 +137,7 @@ async function askINaturalist(user: string, areas: Place[]) {
     const local = area === areas[0] || (area.admin_level || 0) >= 10
     for (let page = 1, seen = 0, total = 1; seen < total; page++) {
       const d = await api(
-        `/observations/species_counts?user_id=${encodeURIComponent(user)}&per_page=500&page=${page}&preferred_place_id=${area.id}`
+        `/observations/species_counts?user_id=${encodeURIComponent(user)}&place_id=${areas[0].id}&per_page=500&page=${page}&preferred_place_id=${area.id}`
       )
       total = d.total_results
       seen += d.results.length
