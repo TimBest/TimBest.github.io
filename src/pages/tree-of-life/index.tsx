@@ -216,35 +216,6 @@ const Results = styled.div`
     left: 0;
   }
 `
-const Credits = styled.p`
-  font-size: 13px;
-
-  a {
-    color: inherit;
-    pointer-events: auto;
-  }
-`
-const Legend = styled.ul`
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 15px;
-
-  svg {
-    width: 17px;
-    height: 17px;
-    margin-right: 5px;
-    vertical-align: -3px;
-  }
-  b {
-    margin-left: 5px;
-    font-weight: 500;
-    color: ${SOFT};
-  }
-`
 const Message = styled.div`
   position: absolute;
   inset: 0;
@@ -361,6 +332,15 @@ const Details = styled.aside`
     padding: 4px 0;
     color: ${ACCENT};
   }
+  p a {
+    display: inline;
+    margin: 0;
+  }
+  p svg {
+    width: 18px;
+    height: 18px;
+    vertical-align: -3px;
+  }
   > div > button {
     display: block;
     width: 100%;
@@ -401,19 +381,6 @@ interface Flagged {
   statuses: Map<number, Status>
 }
 
-const summary = ({ nodes, place }: Tree) => {
-  const leaves = nodes.filter((n) => n.leaf)
-  const species = leaves.filter((l) => l.lvl <= 10).length
-  const broader = leaves.length - species
-  return (
-    `${species.toLocaleString()} species` +
-    (broader
-      ? ` and ${broader.toLocaleString()} identified only to a broader group`
-      : '') +
-    (place ? `, found in ${place.display_name}` : '')
-  )
-}
-
 const search = (tree: Tree, query: string) => {
   const q = query.trim().toLowerCase()
   return tree.nodes
@@ -441,39 +408,9 @@ const FlagIcon = ({ kind }: { kind: StatusKind }) => {
   )
 }
 
-const FlagLegend = ({ tree, flagged }: { tree: Tree; flagged: Flagged }) => {
-  const { place, statuses } = flagged
-  const count = (kind?: StatusKind) =>
-    tree.nodes.filter(
-      (n) => n.leaf && statuses.get(Number(n.id))?.kind === kind
-    ).length
-  const rows: [StatusKind | undefined, string][] = [
-    ['native', 'Native'],
-    ['wider', 'Native to a wider area'],
-    ['introduced', 'Not native'],
-    ['naturalized', 'Naturalized'],
-    ['invasive', 'Invasive'],
-    [undefined, 'No record'],
-  ]
-  return (
-    <Legend aria-label={`Native status in ${place.display_name}`}>
-      {rows.map(
-        ([kind, text]) =>
-          count(kind) > 0 && (
-            <li key={text}>
-              {kind && <FlagIcon kind={kind} />}
-              {text}
-              <b>{count(kind)}</b>
-            </li>
-          )
-      )}
-    </Legend>
-  )
-}
-
-const statusText = (status: Status | undefined, place: Place) => {
+const NativeStatus = ({ status, place }: { status?: Status; place: Place }) => {
   const here = place.display_name
-  if (!status) return `No native status found for ${here}.`
+  if (!status) return <p>No native status found for {here}.</p>
   const there = status.place
   const text = {
     native: `Native to ${there}`,
@@ -482,7 +419,15 @@ const statusText = (status: Status | undefined, place: Place) => {
     naturalized: `Not native: naturalized in ${there}`,
     invasive: `Not native: invasive in ${there}`,
   }[status.kind]
-  return `${text} (${status.source}).${status.note ? ` ${status.note}.` : ''}`
+  return (
+    <p>
+      <FlagIcon kind={status.kind} /> {text} (
+      <a href={status.link} target="_blank" rel="noopener noreferrer">
+        {status.source}
+      </a>
+      ).{status.note && ` ${status.note}.`}
+    </p>
+  )
 }
 
 const NodeDetails = ({
@@ -525,7 +470,9 @@ const NodeDetails = ({
             this {node.rank}
           </p>
         )}
-        {node.leaf && place && <p>{statusText(node.status, place)}</p>}
+        {node.leaf && place && (
+          <NativeStatus status={node.status} place={place} />
+        )}
         {!node.leaf && (node.top || node.n > 1) && (
           <button
             type="button"
@@ -782,7 +729,6 @@ const TreeOfLife = () => {
     const place = data?.place
     if (!data || !place) return undefined
     let live = true
-    setFlagNote(`Checking what's native to ${place.display_name}`)
     loadStatuses(data.user, data.leaves, place)
       .then(({ statuses, missing }) => {
         if (!live) return
@@ -850,23 +796,6 @@ const TreeOfLife = () => {
               ? `${tree.user}'s ${focused ? shortLabel(tree.root) : 'Tree of Life'}`
               : 'Tree of Life'}
           </h1>
-          {tree && <p>{summary(tree)}</p>}
-          {tree && flagged && (
-            <>
-              <FlagLegend tree={tree} flagged={flagged} />
-              <Credits>
-                Status from{' '}
-                <a href="https://explorer.natureserve.org">
-                  NatureServe Explorer
-                </a>
-                , <a href="https://doi.org/10.5066/P9KFFTOD">US-RIIS</a>, state
-                plant lists (
-                <a href="https://doi.org/10.7275/HVE4-TS64">Beaury</a>,{' '}
-                <a href="https://doi.org/10.7294/JV9X-7656">Lakoba</a>) and{' '}
-                <a href={INAT}>iNaturalist</a>
-              </Credits>
-            </>
-          )}
           {flagNote && <p role="status">{flagNote}</p>}
           {focused && (
             <button type="button" onClick={() => plant(tree, null)}>

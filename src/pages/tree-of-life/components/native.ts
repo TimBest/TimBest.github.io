@@ -158,6 +158,7 @@ async function askINaturalist(user: string, areas: Place[]) {
             kind,
             place: listing.place.display_name,
             source: 'iNaturalist',
+            link: 'https://www.inaturalist.org',
           })
       }
     }
@@ -224,14 +225,16 @@ export async function loadStatuses(user: string, leaves: Leaf[], place: Place) {
           : {
               kind: here,
               place: (region ? state! : country!).display_name,
-              source: 'NatureServe',
+              source: 'NatureServe Explorer',
+              link: 'https://explorer.natureserve.org',
               note: disputed ? 'iNaturalist lists it as introduced' : undefined,
             }
     } else if (inNation && !listed)
       status = {
         kind: inNation === 'native' ? 'wider' : inNation,
         place: country!.display_name,
-        source: 'NatureServe',
+        source: 'NatureServe Explorer',
+        link: 'https://explorer.natureserve.org',
       }
 
     if (spread && (!status || status.kind === 'introduced'))
@@ -239,6 +242,7 @@ export async function loadStatuses(user: string, leaves: Leaf[], place: Place) {
         kind: spread,
         place: riis!.place,
         source: 'US-RIIS',
+        link: 'https://doi.org/10.5066/P9KFFTOD',
         note: status?.note,
       }
 
@@ -252,6 +256,10 @@ export async function loadStatuses(user: string, leaves: Leaf[], place: Place) {
               kind: 'invasive',
               place: state!.display_name,
               source: 'state plant list',
+              link:
+                region === 'AK' || region === 'HI'
+                  ? 'https://doi.org/10.7294/JV9X-7656'
+                  : 'https://doi.org/10.7275/HVE4-TS64',
               note: disputed ? 'NatureServe lists it as native' : undefined,
             }
     }

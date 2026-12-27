@@ -40,6 +40,7 @@ export interface Status {
   kind: StatusKind
   place: string // where the source says so
   source: string
+  link: string // the credit each source asks for
   note?: string
 }
 
