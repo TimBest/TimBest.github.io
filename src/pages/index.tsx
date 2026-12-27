@@ -12,6 +12,7 @@ import door from '../static/index/door.jpg'
 import dots from '../static/index/dot.svg'
 import isometric from '../static/with_lines_pattern.svg'
 import lines from '../static/index/triangles.svg'
+import treeOfLife from '../static/index/treeOfLife.svg'
 
 import SEO from '../components/seo'
 import ContentSection from '../components/index/Container'
@@ -111,6 +112,7 @@ const IndexPage = () => (
         <Header>One Day Builds</Header>
       </ContentSection>
       <ContentSection>
+        <Card href="/tree-of-life/" title="Tree of Life" image={treeOfLife} />
         <Card href="/lines/" title="Lines" image={lines} />
         <Card href="/isometric/" title="Isometric" image={isometric} />
         <Card href="/dots/" title="Carnival Dots" image={dots} />
