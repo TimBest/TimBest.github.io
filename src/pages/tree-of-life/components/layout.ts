@@ -1,9 +1,12 @@
 import { sleep } from './inaturalist'
+import { isMain, nameSize, PILL, shortLabel } from './labels'
+import { PHONE } from './theme'
 import type { TreeNode } from './types'
 
 export const LEAF_R = 38
 export const SLOT = 61 // photo plus room for its label
-const PULL = 0.5 // towards the middle, against 0.7 and up along each branch
+const FLOOR = 130 // how far below the root's middle anything may reach
+const PULL = 0.8 // towards the middle, against 0.7 and up along each branch
 
 type Disc = [number, number, number, TreeNode?]
 interface Part {
@@ -11,7 +14,14 @@ interface Part {
   d: Disc[]
   kids: Part[]
   ext: number // reach from its own node
+  size?: number // only for the root: how large the whole drawing is on this screen
 }
+interface Shape {
+  aspect: number // width over height of the free part of the screen
+  room: Map<TreeNode, number> // radius kept free around groups whose name always shows
+  middle: boolean // branches leave the root in all directions, not just upwards
+}
+const ROOT_TRIES = 10
 type Visit = (cell: number) => boolean
 type Edit = (cell: number, item: number) => void
 
@@ -60,18 +70,39 @@ class Grid {
     return false
   }
 }
+// Room a group takes up: its disc and, for a main group, its name beside it.
+const reach = (n: TreeNode, s: Shape) =>
+  n.leaf ? SLOT : Math.max(nodeR(n), s.room.get(n) || 0)
 const edgeW = (n: TreeNode) => (n.leaf ? 2.5 : 3 + 1.9 * Math.log2(n.n + 1))
 function nodeR(n: TreeNode) {
   if (n.leaf) return LEAF_R
-  if (n.rank === 'root') return 95
-  return (n.lvl === 70 ? 58 : 32) + 6.5 * Math.log2(n.n)
+  if (n.top) return 95
+  return n.lvl === 70 ? 66 + 7.5 * Math.log2(n.n) : 32 + 6.5 * Math.log2(n.n)
 }
 // Discs [x,y,r,node?] around the node at 0,0; the way to the parent is +y and stays clear.
-function pack(n: TreeNode, aspect: number): Part {
+function pack(n: TreeNode, shape: Shape): Part {
   n.r = nodeR(n)
   if (n.leaf) return { k: n, d: [[0, 0, SLOT, n]], kids: [], ext: SLOT }
-  const parts = n.kids.map((k) => pack(k, aspect))
-  return cluster(n, parts, !!n.top, aspect)
+  const parts = n.kids.map((k) => pack(k, shape))
+  return cluster(n, parts, shape)
+}
+// Where the largest branch goes decides how well the rest fits the screen: try a few ways.
+async function packRoot(root: TreeNode, shape: Shape) {
+  root.r = nodeR(root)
+  const parts: Part[] = []
+  for (const k of root.kids) {
+    parts.push(pack(k, shape))
+    await sleep(0)
+  }
+  const found: Part[] = []
+  let spent = 0
+  for (let i = 0; i < ROOT_TRIES && (!found.length || spent < 700); i++) {
+    const t = performance.now()
+    found.push(cluster(root, parts, shape, i))
+    spent += performance.now() - t
+    await sleep(0)
+  }
+  return found.sort((a, b) => a.size! - b.size!)
 }
 function settle(p: Part) {
   p.k.kids = p.kids.map((c) => c.k)
@@ -81,8 +112,9 @@ function settle(p: Part) {
   }
 }
 // Many branches: each gets its own slice of the circle, just far enough out to fit.
-function fan(n: TreeNode, parts: Part[]): Part {
-  const OPEN = 5 // radians; the rest is left free for the way to the parent
+function fan(n: TreeNode, parts: Part[], shape: Shape): Part {
+  const OPEN = 5, // radians; the rest is left free for the way to the parent
+    own = reach(n, shape)
   // How far a branch reaches to either side, seen from here, with its node at distance D.
   const slice = (p: Part, D: number) => {
     let left = 0,
@@ -90,7 +122,7 @@ function fan(n: TreeNode, parts: Part[]): Part {
     for (const [x, y, r] of p.d) {
       const far = Math.hypot(x, D - y),
         s = r + 5
-      if (far - s < n.r + 12) return null
+      if (far - s < own + 7) return null
       const mid = Math.atan2(x, D - y),
         half = Math.asin(s / far)
       left = Math.max(left, half - mid)
@@ -118,7 +150,7 @@ function fan(n: TreeNode, parts: Part[]): Part {
     D = D * 1.05 + 2
     slices = row.map((p) => at(p, D))
   }
-  const out: Disc[] = [[0, 0, n.r + 5, n]],
+  const out: Disc[] = [[0, 0, own + 5, n]],
     gap = free / row.length
   let a = -Math.PI / 2 - OPEN / 2
   for (const { p, D: far, left, right } of slices) {
@@ -143,25 +175,28 @@ function fan(n: TreeNode, parts: Part[]): Part {
   )
   return { k: n, d: out, kids: row, ext }
 }
-function cluster(
-  n: TreeNode,
-  parts: Part[],
-  isRoot: boolean,
-  aspect: number
-): Part {
-  n.r = nodeR(n)
-  if (n.rank !== 'root' && parts.length > 7) return fan(n, parts)
+function cluster(n: TreeNode, parts: Part[], shape: Shape, attempt = 0): Part {
+  const { aspect, middle } = shape,
+    isRoot = !!n.top,
+    own = reach(n, shape)
+  if (!isRoot && parts.length > 7) return fan(n, parts, shape)
   parts = parts.slice().sort((a, b) => b.ext - a.ext)
   const angles: number[] = [],
     A = 28
   for (let i = 0; i < A; i++) {
     const a = (i / A) * 2 * Math.PI
-    if (isRoot ? Math.sin(a) < 0.12 : Math.sin(a) < 0.8) angles.push(a)
+    if (isRoot ? middle || Math.sin(a) < 0.12 : Math.sin(a) < 0.8)
+      angles.push(a)
   }
+  // evenly spread over the angles, the first attempt leaves the choice open
+  const first =
+    isRoot && attempt
+      ? [angles[Math.floor((attempt * angles.length) / ROOT_TRIES)]]
+      : angles
   for (let spread = 1; ; spread *= 1.22) {
-    const out: Disc[] = [[0, 0, n.r + 5, n]],
+    const out: Disc[] = [[0, 0, own + 5, n]],
       g = new Grid()
-    g.add(0, 0, n.r + 5)
+    g.add(0, 0, own + 5)
     let box = [-n.r, -n.r, n.r, n.r],
       ok = true
     for (const p of parts) {
@@ -176,11 +211,11 @@ function cluster(
       } | null = null
       const kr = nodeR(p.k),
         base =
-          (n.r + (p.k.leaf ? SLOT : kr) + 14) * (1 + (spread - 1) * 0.5) +
+          (own + reach(p.k, shape) + 14) * (1 + (spread - 1) * 0.5) +
           (p.k.leaf ? 0 : (spread - 1) * 0.5 * p.ext)
       const step = Math.max(14, p.ext / 16),
         half = edgeW(p.k) / 2 + 5
-      for (const a of angles) {
+      for (const a of p === parts[0] ? first : angles) {
         const cx = Math.cos(a),
           cy = Math.sin(a),
           maxD = base + p.ext * 2.2 + 900
@@ -192,7 +227,7 @@ function cluster(
           for (let t = n.r + 12; t < D - kr; t += half * 1.6) {
             const ex = cx * t,
               ey = cy * t
-            if (t > n.r + half + 6 && g.hit(ex, ey, half)) break search
+            if (t > own + half + 6 && g.hit(ex, ey, half)) break search
           }
           let x0 = box[0],
             y0 = box[1],
@@ -205,7 +240,9 @@ function cluster(
               y = Y + o[0] * cx - o[1] * cy,
               r = o[2]
             if (
-              isRoot ? y + r > 260 : y > 0 && Math.abs(x) - r < 16 + y * 0.1
+              isRoot
+                ? !middle && y + r > 260
+                : y > 0 && Math.abs(x) - r < 16 + y * 0.1
             ) {
               bad = true
               break
@@ -250,11 +287,14 @@ function cluster(
         g.add(best.cx * t, best.cy * t, half)
       }
     }
-    if (ok || spread > 60)
+    if (ok || spread > (attempt ? 3 : 60))
       return {
         k: n,
         d: out,
         kids: parts,
+        size: ok
+          ? Math.max((box[2] - box[0]) / aspect, box[3] - box[1])
+          : Infinity,
         ext: out.reduce(
           (m, o) => Math.max(m, Math.hypot(o[0], o[1]) + o[2]),
           0
@@ -268,7 +308,7 @@ async function compact(
   ns: TreeNode[],
   budget: number,
   seed: number,
-  aspect: number
+  { aspect, room, middle }: Shape
 ) {
   const N = ns.length,
     C = 160,
@@ -284,14 +324,16 @@ async function compact(
   ns.forEach((n, i) => {
     X[i] = n.x
     Y[i] = n.y
-    R[i] = n.leaf ? SLOT : n.r + 6
+    R[i] = n.leaf ? SLOT : Math.max(n.r + 6, room.get(n) || 0)
     HW[i] = edgeW(n) / 2 + 5
     P[i] = n.parent ? at.get(n.parent)! : -1
     if (P[i] >= 0) K[P[i]].push(i)
     area += Math.PI * R[i] ** 2
   })
-  const hh = Math.sqrt(area / 0.5 / aspect),
-    cy = -hh / 2
+  const floor = middle ? Infinity : FLOOR,
+    cy = middle
+      ? (Math.min(...Y) + Math.max(...Y)) / 2
+      : -Math.sqrt(area / 0.5 / aspect) / 2
   const cells = new Map<number, number[]>(),
     key = (i: number, j: number) => i * 100003 + j
   const put = (k: number, v: number) => {
@@ -446,10 +488,14 @@ async function compact(
       return false
     })
   }
-  // Distance from the middle, stretched to the shape of the screen. Never steeper than 1,
-  // so on a tall screen it can't tear groups away from their parents.
+  // Distance from the middle, stretched to the shape of the screen, and a bit more on a wide
+  // one, where height is what limits the size. Never steeper than 1, so it can't tear groups
+  // away from their parents.
   const mid = (x: number, y: number) =>
-    Math.hypot(x * Math.min(1, 1 / aspect), (y - cy) * Math.min(1, aspect))
+    Math.hypot(
+      x * Math.min(1, aspect ** -1.3),
+      (y - cy) * Math.min(1, aspect ** 0.8)
+    )
   const cost = (n: number, x: number, y: number) => {
     let c = PULL * mid(x, y)
     if (P[n] >= 0)
@@ -543,7 +589,7 @@ async function compact(
         uy = Y[i] - oy
       NX[i] = nx + ux * c - uy * s
       NY[i] = ny + ux * s + uy * c
-      if (NY[i] + R[i] > 130) return 0
+      if (NY[i] + R[i] > floor) return 0
       gain += mid(X[i], Y[i]) - mid(NX[i], NY[i])
     }
     if (gain <= 0.5) return 0
@@ -622,7 +668,7 @@ async function compact(
           s = (LF[n] ? 130 : 170) * rnd() ** 2 + 2,
           qx = x + Math.cos(a) * s,
           qy = y + Math.sin(a) * s
-        if (qy + R[n] > 130) continue
+        if (qy + R[n] > floor) continue
         const c = cost(n, qx, qy)
         if (c >= c0 - 0.2 || discBad(n, qx, qy)) continue
         if (
@@ -686,8 +732,53 @@ async function compact(
     spent,
     X,
     Y,
-    score: Math.sqrt(len) * Math.max((b[2] - b[0]) / aspect, b[3] - b[1]),
+    score: len ** 0.35 * Math.max((b[2] - b[0]) / aspect, b[3] - b[1]),
   }
+}
+
+// Main groups keep room for their name, so it always finds a place on the fitted tree. On a
+// small screen that would take over, so past a point only kingdoms get it.
+function nameRoom(root: TreeNode) {
+  const groups: TreeNode[] = []
+  let area = 0
+  ;(function f(n: TreeNode) {
+    area += Math.PI * (n.leaf ? SLOT : nodeR(n)) ** 2
+    if (!n.leaf && isMain(n, root)) groups.push(n)
+    n.kids.forEach(f)
+  })(root)
+  const high = (n: TreeNode) => (n.lvl === 70 ? 1 : 0)
+  groups.sort((a, b) => high(b) - high(a) || b.n - a.n)
+  // about how many units one pixel will cover once the tree fills the screen; large trees
+  // end up looser
+  const phone = innerWidth <= PHONE,
+    full = (phone ? 0.16 : 0.2) * Math.min(1, (300 / root.n) ** 0.4),
+    unit = Math.sqrt(area / full / (innerWidth * innerHeight * 0.75)),
+    room = new Map<TreeNode, number>()
+  let left = area * 0.7
+  for (const n of groups) {
+    const size = nameSize(n, root, phone) * (phone ? 0.85 : 1),
+      text = shortLabel(n),
+      half = Math.ceil(text.length / 2),
+      // on one line, or on two if that takes less
+      wide =
+        Math.min(
+          ...[text.length, Math.max(half, text.indexOf(' ', half - 3))].map(
+            (chars, i) =>
+              i && !text.includes(' ')
+                ? Infinity
+                : Math.hypot(
+                    chars * size * 0.21 + PILL.x,
+                    (i + 1) * size * 0.54 + PILL.y
+                  )
+          )
+        ) * unit,
+      r = nodeR(n)
+    const extra = Math.PI * Math.max(0, wide ** 2 - r ** 2)
+    if (extra > left && !high(n)) continue
+    left -= extra
+    room.set(n, wide)
+  }
+  return room
 }
 
 // Places every node; returns them parents first, or null if cancelled along the way.
@@ -696,18 +787,25 @@ export async function layoutTree(
   aspect: number,
   cancelled: () => boolean
 ) {
-  const packed = pack(root, aspect)
-  settle(packed)
+  // On a tall screen the root sits in the middle: with everything above it, the tree
+  // would need long links past whole branches and end up a third smaller.
+  const shape: Shape = { aspect, room: nameRoom(root), middle: aspect < 0.9 }
+  const packed = await packRoot(root, shape)
+  if (cancelled()) return null
+  settle(packed[0])
   const nodes: TreeNode[] = []
-  for (const [x, y, , n] of packed.d)
-    if (n) {
-      n.x = x
-      n.y = y
-      nodes.push(n)
-    }
+  ;(function f(n: TreeNode) {
+    nodes.push(n)
+    n.kids.forEach(f)
+  })(root)
   let best: Awaited<ReturnType<typeof compact>> | null = null // several attempts, tightest wins; big trees only get time for one
   for (let s = 11, used = 0; s < 20 && used < 3000; s++) {
-    const c = await compact(nodes, 5000, s * 7919, aspect)
+    for (const [x, y, , n] of packed[(s - 11) % Math.min(3, packed.length)].d)
+      if (n) {
+        n.x = x
+        n.y = y
+      }
+    const c = await compact(nodes, 5000, s * 7919, shape)
     if (cancelled()) return null
     used += c.spent
     if (!best || c.score < best.score) best = c

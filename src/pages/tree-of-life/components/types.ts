@@ -67,8 +67,5 @@ export interface TreeNode {
   r: number
   w: number
   depth: number
-  // text measured once, then reused
-  shown?: boolean
-  groupText?: { key: string; size: number; lines: string[] }
-  leafText?: { key: string; lines: string[] }
+  lit?: number // 1 in full colour, 0 faded back while something else is in focus
 }

@@ -1,3 +1,4 @@
+import { colorOf, ROOT_COLOR } from './colors'
 import { LIFE } from './inaturalist'
 import type { Leaf, Taxon, TreeNode } from './types'
 
@@ -8,23 +9,6 @@ export const MAJOR: Record<number, string> = {
   40: 'order',
   30: 'family',
   20: 'genus',
-}
-// Nearest listed ancestor decides the colour.
-const COLORS: Record<number, string> = {
-  1: '#5fa8cc',
-  47126: '#5cc05e',
-  47170: '#b7a47a',
-  48222: '#4fb3a2',
-  47686: '#cf8f5a',
-  67333: '#8b9fa3',
-  151817: '#9aa6c4',
-  131236: '#c98aa9',
-  40151: '#d3a62f',
-  3: '#ee8a76',
-  26036: '#dd6450',
-  47120: '#a874b0',
-  47115: '#7f8fdc',
-  20978: '#e29a4b',
 }
 const MIN_GROUP = 3 // a pair of species joins the next group up instead of getting its own circle
 const CROWDED = 7 // more branches than this and a group is split further
@@ -162,8 +146,11 @@ export function buildTree(
   split(root)
   const paint = (n: TreeNode, p: TreeNode | null) => {
     n.parent = p
-    n.color = p ? p.color : '#8b9fa3'
-    if (n.anc) for (const a of n.anc) if (COLORS[a]) n.color = COLORS[a]
+    n.color =
+      colorOf(
+        n.anc || [],
+        (id) => (id === n.id ? n.lvl : info.get(id)?.rank_level) === 40
+      ) || (p ? p.color : ROOT_COLOR)
     if (!n.leaf) n.kids.forEach((k) => paint(k, n))
   }
   paint(root, null)
