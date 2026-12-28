@@ -23,7 +23,7 @@ const trim = (n: TreeNode) => {
 export const shortLabel = (n: TreeNode) => {
   const t = trim(n)
   for (let p = n.parent; p; p = p.parent)
-    if (p.rank !== 'root' && trim(p) === t) return n.name
+    if (p.rank !== 'root' && !p.fork && trim(p) === t) return n.name
   return t
 }
 // Space around a name on its own patch of colour, in px.

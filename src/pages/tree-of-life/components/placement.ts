@@ -28,18 +28,22 @@ export interface Name {
 const CLOSE = 1.6 // every name that fits is placed by this zoom
 export const GROW = 2 // from this zoom on, names grow along with the tree
 const STEP = 2 ** (1 / 3)
-const SPECIES_FROM = 0.5
+const SPECIES_FROM = 0.3
 const MESSY = 6 // a name across this many lines is better left out
 const INSIDE_MIN = 0.78 // share of its normal size a name may shrink to, to fit in its disc
 export const LEADING = 1.08
 
-// Photos are drawn a little larger while small, to stay recognisable.
-export const leafR = (k: number) =>
-  LEAF_R * (1 + 0.22 * Math.max(0, Math.min(1, (0.5 - k) / 0.15)))
+// Zoomed out, photos grow into the free space around them, to stay recognisable.
+const SEEN = 9 // px
+export const leafR = (n: TreeNode, k: number) =>
+  Math.max(
+    LEAF_R,
+    Math.min(SEEN / k, Math.max(LEAF_R * 1.8, (n.room || 0) * 0.96))
+  )
 // The patch under a name is about as high as the disc, so that the two read as one shape.
 export const pillHigh = (h: number, r: number) =>
   Math.max(h, Math.min(h * 2.2, r))
-const radius = (n: TreeNode, k: number) => (n.leaf ? leafR(k) : n.r)
+const radius = (n: TreeNode, k: number) => (n.leaf ? leafR(n, k) : n.r)
 
 // Boxes and lines by the cells they touch.
 const CELL = 220
@@ -63,13 +67,14 @@ class Cells<T> {
   }
 }
 
-// Does the line from a to b pass through the box?
-function crosses(a: TreeNode, b: TreeNode, box: Box) {
+// Does the line pass through the box?
+type Line = [number, number, number, number]
+function crosses([ax, ay, bx, by]: Line, box: Box) {
   let t0 = 0,
     t1 = 1
   for (const [p, d, lo, hi] of [
-    [a.x, b.x - a.x, box[0], box[2]],
-    [a.y, b.y - a.y, box[1], box[3]],
+    [ax, bx - ax, box[0], box[2]],
+    [ay, by - ay, box[1], box[3]],
   ]) {
     if (!d) {
       if (p < lo || p > hi) return false
@@ -108,25 +113,28 @@ export function placeNames(
   phone: boolean
 ) {
   const discs = new Cells<TreeNode>(),
-    links = new Cells<TreeNode>()
+    links = new Cells<[TreeNode, Line]>()
   for (const n of nodes) {
-    const r = n.leaf ? leafR(0) : n.r
-    discs.add([n.x - r, n.y - r, n.x + r, n.y + r], n)
-    const p = n.parent
-    if (p)
+    if (!n.fork) {
+      const r = n.leaf ? leafR(n, 1e-9) : n.r
+      discs.add([n.x - r, n.y - r, n.x + r, n.y + r], n)
+    }
+    // every stretch of a branch is straight, but for its short bends
+    for (const [x0, y0, , , , , x1, y1] of n.path || [])
       links.add(
         [
-          Math.min(n.x, p.x),
-          Math.min(n.y, p.y),
-          Math.max(n.x, p.x),
-          Math.max(n.y, p.y),
+          Math.min(x0, x1),
+          Math.min(y0, y1),
+          Math.max(x0, x1),
+          Math.max(y0, y1),
         ],
-        n
+        [n, [x0, y0, x1, y1]]
       )
   }
   const rank = (n: TreeNode) =>
     n.leaf ? 3 : n.lvl === 70 || n === root ? 0 : isMain(n, root) ? 1 : 2
   const order = nodes
+    .filter((n) => !n.fork)
     .map((n) => ({ n, rank: rank(n) }))
     .sort(
       (a, b) =>
@@ -330,8 +338,8 @@ export function placeNames(
             const b = boxAt(c, k),
               seen = new Set<TreeNode>()
             let cost = base
-            links.some(b, (m) => {
-              if (!seen.has(m) && crosses(m, m.parent!, b)) {
+            links.some(b, ([m, line]) => {
+              if (!seen.has(m) && crosses(line, b)) {
                 seen.add(m)
                 cost += 1 + Math.min(2, m.w * k)
               }
@@ -348,7 +356,7 @@ export function placeNames(
     const wanted = (n: TreeNode, rk: number) =>
       rk < 2 ||
       (rk === 2
-        ? Math.sqrt(n.n) * SLOT * 2 * k > 38 // the group covers enough of the screen
+        ? Math.sqrt(n.n) * SLOT * 2 * k > 16 // the group covers enough of the screen
         : k >= SPECIES_FROM)
     // names already there keep their place, so the first pass is for them
     const kept = new Map(before?.map((c) => [c.n, c]))

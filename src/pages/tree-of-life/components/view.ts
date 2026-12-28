@@ -21,6 +21,7 @@ import {
   SOFT_INK,
   WASH,
 } from './theme'
+import { ERAS, formatSplit, PERIODS, type Span, type TimeScale } from './time'
 import type { StatusKind, TreeNode } from './types'
 
 export { FONT, FONT_SMALL }
@@ -77,6 +78,9 @@ const FADED = 0.28 // how much is left of what is not in focus
 const FOCUS_MS = 180
 const HOVER_MS = 90 // a pointer passing over things doesn't set them all off
 const FLY_MS = 650
+// The strip of periods and eras at the right edge, and room for the ages beside it.
+export const timeRoom = () =>
+  innerWidth <= PHONE ? { bar: 38, ages: 44 } : { bar: 48, ages: 54 }
 const PAD = 16 // px kept free around the fitted tree
 
 export type TreeView = ReturnType<typeof createTreeView>
@@ -97,6 +101,7 @@ export function createTreeView(
     fitK = 0.1,
     nodes: TreeNode[] = [],
     root: TreeNode | null = null,
+    time: TimeScale | null = null,
     bounds: Box = [0, 0, 1, 1]
   let hover: TreeNode | null = null,
     picked: TreeNode | null = null,
@@ -149,7 +154,13 @@ export function createTreeView(
   }
   // The part of the screen the tree can use.
   function free(i = insets()): Box {
-    return [PAD, i.top, W - (i.right || 0) - PAD, H - i.bottom]
+    const { bar, ages } = timeRoom()
+    return [
+      PAD,
+      i.top + 14,
+      W - (i.right || 0) - bar - ages - PAD,
+      H - i.bottom,
+    ]
   }
   function fitTo(b: Box, area = free(), most = 3): Camera {
     const k = Math.min(
@@ -308,6 +319,13 @@ export function createTreeView(
     }
     return c
   }
+  // The chart's official colours, softened to sit on the paper.
+  const prints = new Map<string, string>()
+  function printed(color: string) {
+    let c = prints.get(color)
+    if (!c) prints.set(color, (c = mix(color, PAPER, 0.45)))
+    return c
+  }
   // Where a photo is missing or still on its way.
   const blanks = new Map<string, string>()
   function blank(color: string) {
@@ -333,7 +351,7 @@ export function createTreeView(
         [
           (6 - v.x) / v.k,
           (area[1] - v.y) / v.k,
-          (W - 6 - v.x) / v.k,
+          (area[2] + PAD - v.x) / v.k,
           (area[3] - v.y) / v.k,
         ],
         W <= PHONE
@@ -366,7 +384,7 @@ export function createTreeView(
       const { n, lines, font, inside, pill, rank } = s.name,
         scale = inside ? k : grow,
         size = Math.min(s.name.size * scale, inside ? 40 : 1e3),
-        r = (n.leaf ? leafR(k) : n.r) * k,
+        r = (n.leaf ? leafR(n, k) : n.r) * k,
         x = n.x * k + V.x + s.name.ux * r + s.name.ox * scale,
         y = n.y * k + V.y + s.name.uy * r + s.name.oy * scale,
         lead = size * LEADING,
@@ -467,7 +485,7 @@ export function createTreeView(
         .filter((x) => x >= x0 && x + w <= x1)
         .sort((p, q) => Math.abs(p + w / 2 - nx) - Math.abs(q + w / 2 - nx))[0]
     if (far !== undefined && Math.abs(far + w / 2 - nx) < 420) return [far, y]
-    const r = (n.leaf ? leafR(V.k) : n.r) * V.k + 14,
+    const r = (n.leaf ? leafR(n, V.k) : n.r) * V.k + 14,
       right = nx + r + w <= x1 || x1 - nx > nx - x0
     return [Math.max(x0, Math.min(x1 - w, right ? nx + r : nx - r - w)), y]
   }
@@ -486,7 +504,7 @@ export function createTreeView(
     const title = wrap(label(n), inner)
     cx.font = latinFont
     const latin = label(n) === n.name ? [] : wrap(n.name, inner)
-    const h = high + 13 + title.length * 22 + latin.length * 18 + 5 + 18 + 12
+    const h = high + 13 + title.length * 22 + latin.length * 18 + 5 + 36 + 12
     const [x, y] = cardSpot(n, w, h)
     cx.save()
     cx.globalAlpha = a
@@ -547,14 +565,81 @@ export function createTreeView(
       INK,
       18
     )
+    write(
+      [formatSplit(n.age, !!n.leaf)],
+      `500 15px ${FONT_SMALL}`,
+      SOFT_INK,
+      18
+    )
     cx.restore()
+  }
+
+  // Lines across at round ages, straight behind the tree.
+  function drawGrid() {
+    cx.strokeStyle = RULE
+    cx.lineWidth = 1
+    cx.beginPath()
+    for (const t of time!.ticks) {
+      const y = Math.round(V.y + time!.y(t) * V.k) + 0.5
+      if (y < 0 || y > H) continue
+      cx.moveTo(0, y)
+      cx.lineTo(W, y)
+    }
+    cx.stroke()
+  }
+  // Ages and the geological periods stay at the edge while the tree moves.
+  function drawTime() {
+    const { bar } = timeRoom(),
+      ty = (age: number) => V.y + time!.y(age) * V.k,
+      x = W - bar,
+      { top } = insets()
+    cx.fillStyle = PAPER
+    cx.fillRect(x, 0, bar, H)
+    cx.textAlign = 'center'
+    cx.textBaseline = 'middle'
+    cx.lineJoin = 'round'
+    const column = (spans: Span[], left: number) => {
+      for (const s of spans) {
+        if (s.to >= time!.max) continue
+        const a = Math.max(top, ty(s.to)),
+          b = Math.min(H, ty(s.from))
+        if (b - a < 1) continue
+        cx.fillStyle = printed(s.color)
+        cx.fillRect(left + 1, a, bar / 2 - 1, b - a - 1)
+        cx.font = `600 14px ${FONT}`
+        if (cx.measureText(s.name).width + 8 > b - a) continue
+        cx.save()
+        cx.translate(left + bar / 4, (a + b) / 2)
+        cx.rotate(-Math.PI / 2)
+        cx.fillStyle = INK
+        cx.fillText(s.name, 0, 1)
+        cx.restore()
+      }
+    }
+    column(PERIODS, x)
+    column(ERAS, x + bar / 2)
+    cx.font = `500 13px ${FONT_SMALL}`
+    cx.textAlign = 'right'
+    cx.strokeStyle = PAPER
+    cx.lineWidth = 4
+    cx.fillStyle = SOFT_INK
+    let last = -1e9
+    for (const t of time!.ticks) {
+      const y = ty(t)
+      if (y < top + 6 || y > H - 8 || y - last < 18) continue
+      last = y
+      const text = t ? `${t.toLocaleString()} Ma` : 'Today'
+      cx.strokeText(text, x - 6, y)
+      cx.fillText(text, x - 6, y)
+    }
   }
 
   function draw(now: number, ms: number) {
     cx.setTransform(dpr, 0, 0, dpr, 0, 0)
     cx.fillStyle = PAPER
     cx.fillRect(0, 0, W, H)
-    if (!root) return
+    if (!root || !time) return
+    drawGrid()
     const { k } = V,
       S = dpr * k
     cx.setTransform(S, 0, 0, S, V.x * dpr, V.y * dpr)
@@ -568,7 +653,8 @@ export function createTreeView(
     cx.lineCap = 'round'
     const link = (n: TreeNode) => {
       const p = n.parent!,
-        e = g(n)
+        e = g(n),
+        steps = n.path!
       if (
         !e ||
         Math.max(n.x, p.x) < L ||
@@ -577,28 +663,38 @@ export function createTreeView(
         Math.min(n.y, p.y) > B
       )
         return
-      const hot = path.has(n)
+      const hot = path.has(n),
+        // Zoomed out, bigger branches still stand out, and thin ones stay apart.
+        thin = (0.9 + 0.3 * Math.log2(n.n)) / k
       cx.globalAlpha = clarity(n)
       cx.strokeStyle = hot ? INK : n.color
-      cx.lineWidth = Math.max(n.w, (hot ? 2.5 : 0.9) / k)
+      cx.lineWidth = Math.max(n.w, hot ? 2.5 / k : Math.min(thin, n.w * 5))
       cx.beginPath()
       cx.moveTo(p.x, p.y)
-      cx.lineTo(p.x + (n.x - p.x) * e, p.y + (n.y - p.y) * e)
+      // grows bend by bend, and then up
+      steps.forEach(([x0, y0, ax, ay, bx, by, x1, y1], i) => {
+        const t = Math.min(1, e * steps.length - i)
+        if (t <= 0) return
+        cx.lineTo(x0, y0)
+        if (t === 1) cx.bezierCurveTo(ax, ay, bx, by, x1, y1)
+        else cx.lineTo(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+      })
       cx.stroke()
     }
     for (const n of nodes) if (n.parent && !path.has(n)) link(n)
     for (const n of path) if (n.parent) link(n)
     cx.globalAlpha = 1
 
-    const photoR = leafR(k),
-      px = photoR * 2 * k * dpr,
-      size = px > 420 ? 'medium' : px > 100 ? 'small' : 'square',
-      hotW = Math.max(2.5, Math.min(5, 6 * k)) / k,
+    const hotW = Math.max(2.5, Math.min(5, 6 * k)) / k,
       // rings of one colour are drawn in one go, which matters with a thousand of them
       rings = new Map<string, TreeNode[]>(),
       seen: TreeNode[] = []
     for (const n of nodes) {
-      const m = n.r + 40
+      if (n.fork) continue
+      const photoR = leafR(n, k),
+        px = photoR * 2 * k * dpr,
+        size = px > 420 ? 'medium' : px > 100 ? 'small' : 'square',
+        m = (n.leaf ? photoR : n.r) + 40
       if (n.x + m < L || n.x - m > R || n.y + m < T || n.y - m > B) continue
       const e = g(n)
       if (!e) continue
@@ -649,7 +745,7 @@ export function createTreeView(
       cx.setLineDash(color === key ? [] : [7, 6])
       cx.beginPath()
       for (const n of ns) {
-        const r = photoR * g(n)
+        const r = leafR(n, k) * g(n)
         cx.moveTo(n.x + r, n.y)
         cx.arc(n.x, n.y, r, 0, 7)
       }
@@ -658,15 +754,10 @@ export function createTreeView(
     cx.setLineDash([])
     for (const n of seen) {
       const c = clarity(n),
-        r = n.leaf ? photoR * g(n) : n.r
+        r = n.leaf ? leafR(n, k) * g(n) : n.r
       if (n.status && g(n) === 1) {
         cx.globalAlpha = c
-        drawFlag(
-          n.status.kind,
-          n.x + r * 0.74,
-          n.y - r * 0.74,
-          (1.35 * photoR) / 38
-        )
+        drawFlag(n.status.kind, n.x + r * 0.74, n.y - r * 0.74, (1.35 * r) / 38)
       }
       // fading with paper on top keeps the links underneath from showing through
       if (c < 1) {
@@ -679,6 +770,7 @@ export function createTreeView(
     }
     cx.setTransform(dpr, 0, 0, dpr, 0, 0)
     if (drawNames(ms, g)) dirty = true
+    drawTime()
     if (focus && focus === hover && focus !== picked && !fly) {
       const a = still.matches ? 1 : ease((now - focused) / FOCUS_MS)
       if (a < 1) dirty = true
@@ -728,7 +820,8 @@ export function createTreeView(
       slack = 4 / V.k
     for (let i = nodes.length; i--; ) {
       const n = nodes[i]
-      const r = n.leaf ? leafR(V.k) : n.r
+      if (n.fork) continue
+      const r = n.leaf ? leafR(n, V.k) : n.r
       if (Math.hypot(n.x - x, n.y - y) < r + slack) return n
     }
     return null
@@ -857,10 +950,12 @@ export function createTreeView(
         Math.min(2.2, (a[2] - a[0]) / Math.max(200, a[3] - a[1]))
       )
     },
-    show(r: TreeNode, ns: TreeNode[]) {
+    show(r: TreeNode, ns: TreeNode[], scale: TimeScale) {
+      time = scale
       root = r
       nodes = ns
       bounds = boxOf(r)
+      bounds[1] = Math.min(bounds[1], 0) // from today
       rest = insets()
       fitted()
       V = fitTo(bounds)
@@ -873,6 +968,7 @@ export function createTreeView(
     },
     clear() {
       root = null
+      time = null
       nodes = []
       names = null
       showing.clear()

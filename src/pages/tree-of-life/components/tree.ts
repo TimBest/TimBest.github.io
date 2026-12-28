@@ -20,6 +20,7 @@ const node = (n: Partial<TreeNode>) =>
     parent: null,
     color: '',
     n: 0,
+    age: 0,
     x: 0,
     y: 0,
     r: 0,
@@ -105,8 +106,8 @@ export function buildTree(
   squash(root)
   // A crowded group is split by the ranks in between, like suborder or tribe.
   // Every fork is a real group with a name; finds that share none stay where they are.
-  const split = (n: TreeNode) => {
-    while (n.rank !== 'root' && n.kids.length > CROWDED) {
+  const split = (n: TreeNode, limit: number) => {
+    while (n.rank !== 'root' && n.kids.length > limit) {
       const within = new Map<number, TreeNode[]>()
       for (const k of n.kids)
         for (const a of k.anc!.slice(k.anc!.indexOf(Number(n.id)) + 1))
@@ -136,14 +137,17 @@ export function buildTree(
           rank: t.rank,
           lvl: t.rank_level,
           anc: anc.slice(0, anc.indexOf(t.id) + 1),
+          fork: limit < CROWDED,
           kids,
           n: kids.reduce((s, k) => s + k.n, 0),
         }),
       ]
     }
-    n.kids.forEach(split)
+    n.kids.forEach((k) => split(k, limit))
   }
-  split(root)
+  split(root, CROWDED)
+  // Everything else that shares a group below this one shares a line up to there, without a circle.
+  split(root, 2)
   const paint = (n: TreeNode, p: TreeNode | null) => {
     n.parent = p
     n.color =
