@@ -1,12 +1,30 @@
-import { LEAF_R, SLOT } from './layout'
-import { label, photoUrl, shortLabel } from './labels'
+import { contrast, mix } from './colors'
+import { SLOT } from './layout'
+import { label, photoUrl } from './labels'
+import {
+  GROW,
+  LEADING,
+  leafR,
+  type Name,
+  pillHigh,
+  placeNames,
+} from './placement'
+import {
+  ACCENT,
+  CARD,
+  FONT,
+  FONT_SMALL,
+  INK,
+  PAPER,
+  PHONE,
+  RULE,
+  SOFT_INK,
+  WASH,
+} from './theme'
 import type { StatusKind, TreeNode } from './types'
 
-export const FONT = '"Barlow Condensed", sans-serif'
-export const FONT_SMALL = '"Barlow Semi Condensed", sans-serif'
-export const BACKGROUND = '#1f2d2e'
-const LIGHT = '#f3f1e7'
-const DARK = '#132021'
+export { FONT, FONT_SMALL }
+export const BACKGROUND = PAPER
 
 type Box = [number, number, number, number]
 interface Camera {
@@ -22,40 +40,44 @@ export const FLAGS: Record<
   { fill: string; line: string; shape: string; mark: string; outline?: boolean }
 > = {
   native: {
-    fill: LIGHT,
-    line: '#1c7a3c',
+    fill: ACCENT,
+    line: CARD,
     shape: DISC,
     mark: 'M-4 .5L-1 3.5L4.5 -3',
   },
   wider: {
-    fill: DARK,
-    line: LIGHT,
+    fill: CARD,
+    line: ACCENT,
     shape: DISC,
     mark: 'M-4 .5L-1 3.5L4.5 -3',
     outline: true,
   },
   introduced: {
-    fill: DARK,
-    line: '#ffab6b',
+    fill: CARD,
+    line: '#a8480f',
     shape: DIAMOND,
     mark: 'M-4 0H4',
     outline: true,
   },
   naturalized: {
-    fill: '#ffab6b',
-    line: DARK,
+    fill: '#a8480f',
+    line: CARD,
     shape: DIAMOND,
     mark: 'M-4 0H4',
   },
   invasive: {
-    fill: '#f0442e',
-    line: '#fff',
+    fill: '#9c1228',
+    line: CARD,
     shape: DIAMOND,
     mark: 'M0 -5.5V1M0 4V5',
   },
 }
 
-const LEAF_TEXT = 0.8 // zoom at which names fit under the photos
+const FADED = 0.28 // how much is left of what is not in focus
+const FOCUS_MS = 180
+const HOVER_MS = 90 // a pointer passing over things doesn't set them all off
+const FLY_MS = 650
+const PAD = 16 // px kept free around the fitted tree
 
 export type TreeView = ReturnType<typeof createTreeView>
 
@@ -63,7 +85,7 @@ export type TreeView = ReturnType<typeof createTreeView>
 export function createTreeView(
   cv: HTMLCanvasElement,
   onPick: (n: TreeNode | null) => void,
-  insets: () => { top: number; bottom: number } // space covered by the controls
+  insets: () => { top: number; bottom: number; right?: number } // space covered by the controls
 ) {
   const cx = cv.getContext('2d')!,
     stop = new AbortController(),
@@ -74,13 +96,16 @@ export function createTreeView(
     V: Camera = { x: 0, y: 0, k: 1 },
     fitK = 0.1,
     nodes: TreeNode[] = [],
-    byCount: TreeNode[] = [],
     root: TreeNode | null = null,
     bounds: Box = [0, 0, 1, 1]
   let hover: TreeNode | null = null,
     picked: TreeNode | null = null,
-    fly: { a: Camera; b: Camera; t: number } | null = null,
+    pointed = 0, // when the pointer came to rest on the hovered node
+    fly: { a: Camera; to: () => Camera; t: number } | null = null,
+    rest = insets(), // as they are with no details open
     born = 0,
+    grown = 0, // ms until every branch has grown
+    last = 0,
     dirty = true,
     raf = 0
   const still = matchMedia('(prefers-reduced-motion: reduce)')
@@ -101,7 +126,7 @@ export function createTreeView(
     cx.translate(x, y)
     cx.scale(s, s)
     cx.lineWidth = 4
-    cx.strokeStyle = BACKGROUND
+    cx.strokeStyle = PAPER
     cx.stroke(shape)
     cx.fillStyle = FLAGS[kind].fill
     cx.fill(shape)
@@ -122,17 +147,20 @@ export function createTreeView(
     cv.height = H * dpr
     invalidate()
   }
-  function fitTo(b: Box, pad = 40): Camera {
-    const { top, bottom: bot } = insets()
+  // The part of the screen the tree can use.
+  function free(i = insets()): Box {
+    return [PAD, i.top, W - (i.right || 0) - PAD, H - i.bottom]
+  }
+  function fitTo(b: Box, area = free(), most = 3): Camera {
     const k = Math.min(
-      3,
-      (W - pad * 2) / (b[2] - b[0]),
-      (H - top - bot) / (b[3] - b[1])
+      most,
+      Math.max(50, area[2] - area[0]) / (b[2] - b[0]),
+      Math.max(50, area[3] - area[1]) / (b[3] - b[1])
     )
     return {
       k,
-      x: W / 2 - (k * (b[0] + b[2])) / 2,
-      y: top + (H - top - bot) / 2 - (k * (b[1] + b[3])) / 2,
+      x: (area[0] + area[2]) / 2 - (k * (b[0] + b[2])) / 2,
+      y: (area[1] + area[3]) / 2 - (k * (b[1] + b[3])) / 2,
     }
   }
   function boxOf(n: TreeNode) {
@@ -147,22 +175,32 @@ export function createTreeView(
     })(n)
     return b
   }
-  function go(to: Camera) {
-    if (still.matches) {
-      V = to
-      fly = null
-    } else fly = { a: { ...V }, b: to, t: performance.now() }
+  // The target is asked for again on the way: opening the details covers part of the screen
+  // only after the flight has begun.
+  function go(to: () => Camera) {
+    fly = { a: { ...V }, to, t: performance.now() }
     invalidate()
   }
   function goNode(n: TreeNode) {
-    if (!n.leaf) return go(fitTo(boxOf(n)))
+    if (!n.leaf) {
+      const b = boxOf(n)
+      return go(() => fitTo(b, free(), 2))
+    }
     const k = Math.max(V.k, 1.5)
-    go({ k, x: W / 2 - n.x * k, y: H / 2 - n.y * k })
+    go(() => {
+      const a = free()
+      return {
+        k,
+        x: (a[0] + a[2]) / 2 - n.x * k,
+        y: (a[1] + a[3]) / 2 - n.y * k,
+      }
+    })
   }
 
   // Photos: a few at a time, sharper version only when zoomed in.
   interface Pic {
     im: HTMLImageElement | null
+    round?: HTMLCanvasElement // small ones are cut out once, which is much faster to draw
   }
   const pics = new Map<string, Pic>(),
     queue: [string, Pic][] = []
@@ -175,7 +213,30 @@ export function createTreeView(
       queue.push([url, p])
       pump()
     }
-    return p.im
+    return p
+  }
+  function round(p: Pic) {
+    if (!p.round) {
+      const im = p.im!,
+        s = Math.min(im.naturalWidth, im.naturalHeight),
+        c = (p.round = document.createElement('canvas')),
+        x = c.getContext('2d')!
+      c.width = c.height = 100
+      x.arc(50, 50, 50, 0, 7)
+      x.clip()
+      x.drawImage(
+        im,
+        (im.naturalWidth - s) / 2,
+        (im.naturalHeight - s) / 2,
+        s,
+        s,
+        0,
+        0,
+        100,
+        100
+      )
+    }
+    return p.round
   }
   function pump() {
     while (loading < 12 && queue.length) {
@@ -196,59 +257,302 @@ export function createTreeView(
       im.src = url
     }
   }
-  function wrap(text: string, width: number, max: number) {
-    const out = ['']
-    const words = text.split(/\s+/)
-    for (const w of words) {
-      const t = out[out.length - 1] ? out[out.length - 1] + ' ' + w : w
-      if (cx.measureText(t).width <= width || !out[out.length - 1])
-        out[out.length - 1] = t
-      else out.push(w)
-    }
-    if (out.length > max) {
-      out.length = max
-      out[max - 1] += '…'
-    }
-    for (let i = 0; i < out.length; i++)
-      while (cx.measureText(out[i]).width > width && out[i].length > 3)
-        out[i] = out[i].replace(/.…?$/, '…')
-    return out
-  }
-  function groupText(n: TreeNode) {
-    // fit the name inside the circle once, then reuse
-    const key = shortLabel(n)
-    if (n.groupText?.key === key) return n.groupText
-    const w = n.r * 1.62
-    let size = Math.min(34, n.r * 0.42),
-      lines: string[]
-    for (; ; size *= 0.92) {
-      cx.font = `600 ${size}px ${FONT}`
-      const longest = Math.max(
-        ...shortLabel(n)
-          .split(/\s+/)
-          .map((s) => cx.measureText(s).width)
-      )
-      lines = wrap(shortLabel(n), w, 3)
-      if (
-        (longest <= w &&
-          !lines.some((l) => l.endsWith('…')) &&
-          lines.length * size < n.r * 1.25) ||
-        size < 8
-      )
-        break
-    }
-    return (n.groupText = { key, size, lines })
+  const circle = (x: number, y: number, r: number) => {
+    cx.beginPath()
+    cx.arc(x, y, Math.max(0, r), 0, 7)
   }
   const ease = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : 1 - (1 - t) ** 3)
-  function onPath() {
-    const s = new Set<TreeNode>()
-    for (let m = hover || picked; m; m = m.parent) s.add(m)
-    return s
+
+  // What the pointer is on, or else what is selected, stands out with all it belongs to
+  // and all that belongs to it.
+  let focus: TreeNode | null = null,
+    kin: Set<TreeNode> | null = null,
+    path = new Set<TreeNode>(),
+    focused = 0
+  function setFocus(n: TreeNode | null, now: number) {
+    focus = n
+    focused = now
+    path = new Set()
+    for (let m = n; m; m = m.parent) path.add(m)
+    kin = n && new Set(path)
+    if (n)
+      (function f(m: TreeNode) {
+        kin!.add(m)
+        m.kids.forEach(f)
+      })(n)
+  }
+  // Moves everything a step towards how clear it should be; true once there.
+  function settle(ms: number) {
+    const step = still.matches ? 1 : ms / FOCUS_MS
+    let done = true
+    for (const n of nodes) {
+      const to = !kin || kin.has(n) ? 1 : 0,
+        now = n.lit ?? 1
+      n.lit = to > now ? Math.min(to, now + step) : Math.max(to, now - step)
+      if (n.lit !== to) done = false
+    }
+    return done
+  }
+  const clarity = (n: TreeNode) => FADED + (1 - FADED) * (n.lit ?? 1)
+
+  // Names in the group's own colour, dark enough to read.
+  const inks = new Map<string, string>()
+  function ink(color: string) {
+    let c = inks.get(color)
+    if (!c) {
+      for (let share = 0.3; ; share += 0.1) {
+        c = mix(color, INK, share)
+        if (contrast(c, PAPER) >= 6 || share > 0.9) break
+      }
+      inks.set(color, c)
+    }
+    return c
+  }
+  // Where a photo is missing or still on its way.
+  const blanks = new Map<string, string>()
+  function blank(color: string) {
+    let c = blanks.get(color)
+    if (!c) blanks.set(color, (c = mix(WASH, color, 0.15)))
+    return c
+  }
+  let names: ReturnType<typeof placeNames> | null = null
+  const showing = new Map<string, { name: Name; a: number }>()
+  function fitted() {
+    fitK = fitTo(bounds, free(rest)).k
+    names = null
+  }
+  function placed() {
+    if (!names) {
+      const area = free(rest),
+        v = fitTo(bounds, area)
+      names = placeNames(
+        cx,
+        nodes,
+        root!,
+        fitK,
+        [
+          (6 - v.x) / v.k,
+          (area[1] - v.y) / v.k,
+          (W - 6 - v.x) / v.k,
+          (area[3] - v.y) / v.k,
+        ],
+        W <= PHONE
+      )
+    }
+    return names(V.k)
+  }
+  // Names in and beside the discs; true while any of them is still fading.
+  function drawNames(ms: number, g: (n: TreeNode) => number) {
+    const { k } = V,
+      step = still.matches ? 1 : ms / FOCUS_MS,
+      grow = Math.max(1, Math.min(1.6, k / GROW)),
+      wanted = new Set<string>()
+    let fading = false
+    for (const name of placed()) {
+      wanted.add(name.key)
+      if (!showing.has(name.key)) showing.set(name.key, { name, a: 0 })
+    }
+    cx.textAlign = 'center'
+    cx.textBaseline = 'middle'
+    cx.lineJoin = 'round'
+    for (const [key, s] of showing) {
+      const want = wanted.has(key) && g(s.name.n) === 1
+      s.a = want ? Math.min(1, s.a + step) : Math.max(0, s.a - step)
+      if (s.a < 1) fading = true
+      if (!s.a) {
+        if (!wanted.has(key)) showing.delete(key)
+        continue
+      }
+      const { n, lines, font, inside, pill, rank } = s.name,
+        scale = inside ? k : grow,
+        size = Math.min(s.name.size * scale, inside ? 40 : 1e3),
+        r = (n.leaf ? leafR(k) : n.r) * k,
+        x = n.x * k + V.x + s.name.ux * r + s.name.ox * scale,
+        y = n.y * k + V.y + s.name.uy * r + s.name.oy * scale,
+        lead = size * LEADING,
+        half = (lines.length * lead) / 2
+      if (x < -150 || x > W + 150 || y < -half || y > H + half) continue
+      cx.globalAlpha = s.a * (inside ? 1 : 0.1 + 0.9 * clarity(n))
+      cx.font = font.replace('$', String(size))
+      // under the name, how many finds, once that is large enough to read
+      let small = inside && size * 0.52 >= 11 ? size * 0.52 : 0
+      if (half + small > r * 0.8) small = 0
+      const at = (i: number) =>
+        y + (i - (lines.length - 1) / 2) * lead + size * 0.05 - small * 0.6
+      if (pill) {
+        const w = s.name.w * scale,
+          h = pillHigh(s.name.h * scale, r)
+        cx.globalAlpha = s.a
+        cx.beginPath()
+        cx.roundRect(x - w, y - h, w * 2, h * 2, h)
+        if (path.has(n)) {
+          cx.strokeStyle = INK
+          cx.lineWidth = 5
+          cx.stroke()
+        }
+        cx.fillStyle = mix(PAPER, n.color, clarity(n))
+        cx.fill()
+        if (r > h) {
+          circle(x, y, r)
+          cx.fill()
+        }
+      }
+      if (inside || pill) cx.fillStyle = CARD
+      else {
+        cx.strokeStyle = PAPER
+        cx.lineWidth = rank < 2 ? 5 : 4
+        lines.forEach((l, i) => cx.strokeText(l, x, at(i)))
+        cx.fillStyle = rank === 2 ? ink(n.color) : INK
+      }
+      lines.forEach((l, i) => cx.fillText(l, x, at(i)))
+      if (small) {
+        cx.font = `500 ${small}px ${FONT_SMALL}`
+        cx.fillText(n.n.toLocaleString(), x, at(lines.length) - lead * 0.12)
+      }
+    }
+    cx.globalAlpha = 1
+    return fading
   }
 
-  function draw(now: number) {
+  function wrap(text: string, width: number) {
+    const out: string[] = []
+    for (const w of text.split(/\s+/)) {
+      const t = out.length ? `${out[out.length - 1]} ${w}` : ''
+      if (t && cx.measureText(t).width <= width) out[out.length - 1] = t
+      else out.push(w)
+    }
+    return out
+  }
+  const crop = (
+    im: HTMLImageElement,
+    x: number,
+    y: number,
+    w: number,
+    h: number
+  ) => {
+    const s = Math.max(w / im.naturalWidth, h / im.naturalHeight),
+      sw = w / s,
+      sh = h / s
+    cx.drawImage(
+      im,
+      (im.naturalWidth - sw) / 2,
+      (im.naturalHeight - sh) / 2,
+      sw,
+      sh,
+      x,
+      y,
+      w,
+      h
+    )
+  }
+  // The species seen most in a group stand for it on its card.
+  const faces = (n: TreeNode) => {
+    const all: TreeNode[] = []
+    ;(function f(m: TreeNode) {
+      if (m.leaf && photoUrl(m, 'small')) all.push(m)
+      m.kids.forEach(f)
+    })(n)
+    return all.sort((a, b) => (b.obs || 0) - (a.obs || 0)).slice(0, 3)
+  }
+  let shownFaces: [TreeNode, TreeNode[], Box] | null = null
+  // Beside the group with all it holds if there is room, or else beside the node itself, and
+  // never under the controls.
+  function cardSpot(n: TreeNode, w: number, h: number) {
+    const [x0, y0, x1, y1] = free(),
+      nx = n.x * V.k + V.x,
+      ny = n.y * V.k + V.y,
+      y = Math.max(y0, Math.min(y1 - h, ny - h / 2)),
+      b = shownFaces![2],
+      far = [b[2] * V.k + V.x + 12, b[0] * V.k + V.x - 12 - w]
+        .filter((x) => x >= x0 && x + w <= x1)
+        .sort((p, q) => Math.abs(p + w / 2 - nx) - Math.abs(q + w / 2 - nx))[0]
+    if (far !== undefined && Math.abs(far + w / 2 - nx) < 420) return [far, y]
+    const r = (n.leaf ? leafR(V.k) : n.r) * V.k + 14,
+      right = nx + r + w <= x1 || x1 - nx > nx - x0
+    return [Math.max(x0, Math.min(x1 - w, right ? nx + r : nx - r - w)), y]
+  }
+  function drawCard(n: TreeNode, a: number) {
+    const w = 224,
+      pad = 14,
+      inner = w - pad * 2,
+      titleFont = `600 21px ${FONT}`,
+      latinFont = `italic 500 14px ${FONT_SMALL}`
+    if (shownFaces?.[0] !== n) shownFaces = [n, faces(n), boxOf(n)]
+    const photos = shownFaces[1],
+      high = !photos.length ? 0 : n.leaf ? 158 : 84,
+      count = n.leaf ? n.obs || 0 : n.n,
+      what = n.leaf ? 'observation' : 'different find'
+    cx.font = titleFont
+    const title = wrap(label(n), inner)
+    cx.font = latinFont
+    const latin = label(n) === n.name ? [] : wrap(n.name, inner)
+    const h = high + 13 + title.length * 22 + latin.length * 18 + 5 + 18 + 12
+    const [x, y] = cardSpot(n, w, h)
+    cx.save()
+    cx.globalAlpha = a
+    cx.translate(0, (1 - a) * 5)
+    cx.beginPath()
+    cx.roundRect(x, y, w, h, 8)
+    cx.shadowColor = 'rgba(34, 48, 43, 0.28)'
+    cx.shadowBlur = 22 * dpr
+    cx.shadowOffsetY = 5 * dpr
+    cx.fillStyle = CARD
+    cx.fill()
+    cx.shadowColor = 'transparent'
+    cx.save()
+    cx.clip()
+    if (high) {
+      cx.fillStyle = WASH
+      cx.fillRect(x, y, w, high)
+      const each = w / photos.length
+      photos.forEach((p, i) => {
+        const im =
+          pic(photoUrl(p, n.leaf ? 'medium' : 'small')).im ||
+          pic(photoUrl(p, 'square')).im
+        if (im)
+          crop(
+            im,
+            x + i * each,
+            y,
+            each - (i < photos.length - 1 ? 2 : 0),
+            high
+          )
+      })
+    }
+    cx.fillStyle = n.color
+    cx.fillRect(x, y + high, w, 4)
+    cx.restore()
+    cx.strokeStyle = RULE
+    cx.lineWidth = 1
+    cx.stroke()
+    cx.textAlign = 'left'
+    cx.textBaseline = 'alphabetic'
+    let ty = y + high + 13
+    const write = (
+      lines: string[],
+      font: string,
+      color: string,
+      lead: number
+    ) => {
+      cx.font = font
+      cx.fillStyle = color
+      for (const l of lines) cx.fillText(l, x + pad, (ty += lead) - lead * 0.12)
+    }
+    write(title, titleFont, INK, 22)
+    write(latin, latinFont, SOFT_INK, 18)
+    ty += 5
+    write(
+      [`${count.toLocaleString()} ${what}${count === 1 ? '' : 's'}`],
+      `500 15px ${FONT_SMALL}`,
+      INK,
+      18
+    )
+    cx.restore()
+  }
+
+  function draw(now: number, ms: number) {
     cx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    cx.fillStyle = BACKGROUND
+    cx.fillStyle = PAPER
     cx.fillRect(0, 0, W, H)
     if (!root) return
     const { k } = V,
@@ -259,212 +563,138 @@ export function createTreeView(
       R = (W - V.x) / k + 80,
       B = (H - V.y) / k + 80
     const age = still.matches ? 1e9 : now - born,
-      path = onPath(),
       g = (n: TreeNode) => ease((age - n.depth * 190) / 420)
+    if (!settle(ms)) dirty = true
     cx.lineCap = 'round'
-    for (const n of nodes) {
-      const p = n.parent
-      if (!p) continue
-      const e = g(n)
-      if (!e) continue
+    const link = (n: TreeNode) => {
+      const p = n.parent!,
+        e = g(n)
       if (
+        !e ||
         Math.max(n.x, p.x) < L ||
         Math.min(n.x, p.x) > R ||
         Math.max(n.y, p.y) < T ||
         Math.min(n.y, p.y) > B
       )
-        continue
+        return
       const hot = path.has(n)
-      cx.strokeStyle = hot ? '#fff' : n.color
-      cx.lineWidth = Math.max(n.w, (hot ? 2 : 0.6) / k)
+      cx.globalAlpha = clarity(n)
+      cx.strokeStyle = hot ? INK : n.color
+      cx.lineWidth = Math.max(n.w, (hot ? 2.5 : 0.9) / k)
       cx.beginPath()
       cx.moveTo(p.x, p.y)
       cx.lineTo(p.x + (n.x - p.x) * e, p.y + (n.y - p.y) * e)
       cx.stroke()
     }
-    cx.textAlign = 'center'
-    cx.textBaseline = 'middle'
-    cx.lineJoin = 'round'
-    const grow = 1 + 0.5 * Math.max(0, Math.min(1, (0.5 - k) / 0.15)),
-      px = LEAF_R * 2 * grow * k * dpr,
-      size = px > 420 ? 'medium' : px > 100 ? 'small' : 'square'
+    for (const n of nodes) if (n.parent && !path.has(n)) link(n)
+    for (const n of path) if (n.parent) link(n)
+    cx.globalAlpha = 1
+
+    const photoR = leafR(k),
+      px = photoR * 2 * k * dpr,
+      size = px > 420 ? 'medium' : px > 100 ? 'small' : 'square',
+      hotW = Math.max(2.5, Math.min(5, 6 * k)) / k,
+      // rings of one colour are drawn in one go, which matters with a thousand of them
+      rings = new Map<string, TreeNode[]>(),
+      seen: TreeNode[] = []
     for (const n of nodes) {
       const m = n.r + 40
       if (n.x + m < L || n.x - m > R || n.y + m < T || n.y - m > B) continue
       const e = g(n)
       if (!e) continue
-      const r = n.r * e * (n.leaf ? grow : 1),
+      const r = (n.leaf ? photoR : n.r) * e,
         hot = path.has(n)
       if (n.leaf) {
-        let im = null
-        if (n.photo && px > 5)
-          im =
-            pic(photoUrl(n, size)) ||
-            (size !== 'square' ? pic(photoUrl(n, 'square')) : null)
-        cx.fillStyle = im ? n.color : '#2b3d3e'
-        cx.beginPath()
-        cx.arc(n.x, n.y, r, 0, 7)
-        cx.fill()
-        if (im) {
-          const s = Math.min(im.naturalWidth, im.naturalHeight)
-          cx.save()
-          cx.beginPath()
-          cx.arc(n.x, n.y, Math.max(0, r - 2), 0, 7)
-          cx.clip()
-          cx.drawImage(
-            im,
-            (im.naturalWidth - s) / 2,
-            (im.naturalHeight - s) / 2,
-            s,
-            s,
-            n.x - r,
-            n.y - r,
-            r * 2,
-            r * 2
-          )
-          cx.restore()
+        let p = null
+        if (n.photo && px > 5) {
+          p = pic(photoUrl(n, size))
+          if (!p.im && size !== 'square') p = pic(photoUrl(n, 'square'))
         }
-        cx.strokeStyle = hot ? '#fff' : n.color
-        cx.lineWidth = hot ? 5 * grow : 3.5
-        if (n.lvl > 10) cx.setLineDash([7, 6])
-        cx.beginPath()
-        cx.arc(n.x, n.y, r, 0, 7)
-        cx.stroke()
-        cx.setLineDash([])
-        if (n.status && e === 1)
-          drawFlag(n.status.kind, n.x + r * 0.74, n.y - r * 0.74, 1.35 * grow)
-        if (k >= LEAF_TEXT && e === 1) {
-          cx.font = `500 12.5px ${FONT_SMALL}`
-          if (n.leafText?.key !== label(n))
-            n.leafText = { key: label(n), lines: wrap(label(n), 104, 2) }
-          const ls = n.leafText!.lines
-          cx.strokeStyle = BACKGROUND
-          cx.lineWidth = 4
-          cx.fillStyle = LIGHT
-          ls.forEach((t, i) => {
-            const y = n.y + LEAF_R + 11 + i * 13
-            cx.strokeText(t, n.x, y)
-            cx.fillText(t, n.x, y)
-          })
-        }
-      } else {
-        cx.fillStyle = n.color
-        cx.beginPath()
-        cx.arc(n.x, n.y, r, 0, 7)
-        cx.fill()
-        if (hot) {
-          cx.strokeStyle = '#fff'
-          cx.lineWidth = 4
-          cx.stroke()
-        }
-        if (e < 1) continue
-        const t = groupText(n)
-        n.shown = t.size * k >= 7.5
-        if (n.shown) {
-          cx.fillStyle = DARK
-          cx.font = `600 ${t.size}px ${FONT}`
-          const h = t.size * 1.02,
-            c = Math.max(8, t.size * 0.55),
-            y0 = n.y - (t.lines.length * h + c - h) / 2
-          t.lines.forEach((s, i) => cx.fillText(s, n.x, y0 + i * h))
-          if (c * k > 5) {
-            cx.font = `500 ${c}px ${FONT_SMALL}`
-            cx.fillText(
-              n.n.toLocaleString(),
-              n.x,
-              y0 + t.lines.length * h - h * 0.1
-            )
+        if (!p?.im) {
+          circle(n.x, n.y, r)
+          cx.fillStyle = blank(n.color)
+          cx.fill()
+        } else {
+          if (size === 'square')
+            cx.drawImage(round(p), n.x - r, n.y - r, r * 2, r * 2)
+          else {
+            cx.save()
+            circle(n.x, n.y, r - 1)
+            cx.clip()
+            crop(p.im, n.x - r, n.y - r, r * 2, r * 2)
+            cx.restore()
           }
         }
-      }
-    }
-    // Zoomed out, names are drawn map-style at a readable size wherever there is room:
-    // groups first, largest to smallest, then species.
-    cx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const used: Box[] = []
-    const place = (lines: string[], s: number, x: number, ys: number[]) => {
-      const w = Math.max(...lines.map((l) => cx.measureText(l).width)) / 2 + 3,
-        h = (lines.length * s) / 2 + 1
-      for (const y of ys) {
-        const b: Box = [x - w, y - h, x + w, y + h]
-        if (
-          used.some(
-            (u) => u[0] < b[2] && u[2] > b[0] && u[1] < b[3] && u[3] > b[1]
-          )
-        )
-          continue
-        used.push(b)
-        lines.forEach((l, i) => {
-          const ly = y + (i - (lines.length - 1) / 2) * s
-          cx.strokeText(l, x, ly)
-          cx.fillText(l, x, ly)
-        })
-        return
-      }
-    }
-    if (age > 1200) {
-      cx.strokeStyle = BACKGROUND
-      cx.fillStyle = '#fff'
-      cx.lineWidth = 5
-      for (const n of byCount) {
-        const x = n.x * k + V.x,
-          y = n.y * k + V.y,
-          r = n.r * k
-        if (x < 0 || y < 0 || x > W || y > H) continue
-        if (n.shown) {
-          used.push([x - r * 0.8, y - r * 0.6, x + r * 0.8, y + r * 0.6])
-          continue
-        }
-        const s =
-          n.lvl === 70 || n === root ? 18 : n.n > root.n * 0.06 ? 15 : 13
-        cx.font = `600 ${s}px ${FONT}`
-        place([shortLabel(n)], s, x, [y, y + r + s * 0.6, y - r - s * 0.6])
-      }
-      if (k > 0.3 && k < LEAF_TEXT) {
-        const s = 11
-        cx.font = `500 ${s}px ${FONT}`
-        cx.lineWidth = 3.5
-        cx.fillStyle = LIGHT
-        for (const n of nodes) {
-          if (!n.leaf) continue
-          const x = n.x * k + V.x,
-            y = n.y * k + V.y
-          if (x < 0 || y < 0 || x > W || y > H) continue
-          const lines = wrap(label(n), Math.max(48, SLOT * 2 * k), 2)
-          const r = LEAF_R * grow * k
-          place(lines, s, x, [
-            y + r + s * 0.4,
-            y + r + s * 1.2,
-            y - r - s * 0.4,
-          ])
+        // dashed: not identified to species yet
+        const key = (hot ? INK : n.color) + (n.lvl > 10 ? '-' : '')
+        const same = rings.get(key)
+        if (same) same.push(n)
+        else rings.set(key, [n])
+      } else {
+        circle(n.x, n.y, r)
+        cx.fillStyle = n.color
+        cx.fill()
+        if (hot) {
+          cx.strokeStyle = INK
+          cx.lineWidth = hotW
+          cx.stroke()
         }
       }
+      seen.push(n)
     }
-    if (hover && (hover.leaf ? k < LEAF_TEXT : !hover.shown)) {
-      const x = hover.x * k + V.x,
-        y = hover.y * k + V.y - (hover.leaf ? LEAF_R * 1.5 : hover.r) * k - 18
-      cx.font = `600 17px ${FONT}`
-      const w = cx.measureText(label(hover)).width + 18
-      const X = Math.max(4, Math.min(W - w - 4, x - w / 2))
-      cx.fillStyle = LIGHT
+    for (const [key, ns] of rings) {
+      const color = key.replace('-', '')
+      cx.strokeStyle = color
+      cx.lineWidth = color === INK ? hotW : Math.max(3.5, 1.4 / k)
+      cx.setLineDash(color === key ? [] : [7, 6])
       cx.beginPath()
-      cx.roundRect(X, y - 13, w, 26, 5)
-      cx.fill()
-      cx.fillStyle = DARK
-      cx.fillText(label(hover), X + w / 2, y + 1)
+      for (const n of ns) {
+        const r = photoR * g(n)
+        cx.moveTo(n.x + r, n.y)
+        cx.arc(n.x, n.y, r, 0, 7)
+      }
+      cx.stroke()
+    }
+    cx.setLineDash([])
+    for (const n of seen) {
+      const c = clarity(n),
+        r = n.leaf ? photoR * g(n) : n.r
+      if (n.status && g(n) === 1) {
+        cx.globalAlpha = c
+        drawFlag(
+          n.status.kind,
+          n.x + r * 0.74,
+          n.y - r * 0.74,
+          (1.35 * photoR) / 38
+        )
+      }
+      // fading with paper on top keeps the links underneath from showing through
+      if (c < 1) {
+        cx.globalAlpha = 1 - c
+        cx.fillStyle = PAPER
+        circle(n.x, n.y, r + Math.max(2, 0.8 / k))
+        cx.fill()
+      }
+      cx.globalAlpha = 1
+    }
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    if (drawNames(ms, g)) dirty = true
+    if (focus && focus === hover && focus !== picked && !fly) {
+      const a = still.matches ? 1 : ease((now - focused) / FOCUS_MS)
+      if (a < 1) dirty = true
+      drawCard(focus, a)
     }
   }
   function frame(now: number) {
     if (fly) {
-      const t = (now - fly.t) / 650,
-        e = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2
-      if (t >= 1) {
-        V = fly.b
-        fly = null
-      } else {
+      const t = still.matches ? 1 : (now - fly.t) / FLY_MS,
+        e = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2,
+        { a } = fly,
+        b = fly.to()
+      if (t >= 1) V = b
+      else {
         // keep the centre moving evenly while the scale changes
-        const { a, b } = fly,
-          kk = a.k * (b.k / a.k) ** e,
+        const kk = a.k * (b.k / a.k) ** e,
           ca = [(W / 2 - a.x) / a.k, (H / 2 - a.y) / a.k],
           cb = [(W / 2 - b.x) / b.k, (H / 2 - b.y) / b.k]
         V = {
@@ -473,12 +703,20 @@ export function createTreeView(
           y: H / 2 - kk * (ca[1] + (cb[1] - ca[1]) * e),
         }
       }
+      if (now - fly.t > FLY_MS) fly = null
       dirty = true
     }
-    if (root && now - born < 5500) dirty = true
+    const next = hover || picked
+    if (next !== focus) {
+      if (next === picked || now - pointed >= HOVER_MS) setFocus(next, now)
+      dirty = true
+    }
+    if (root && now - born < grown) dirty = true
     if (dirty) {
       dirty = false
-      draw(now)
+      // after a pause, start animating from here
+      draw(now, now - last > 100 ? 16 : now - last)
+      last = now
     }
     raf = requestAnimationFrame(frame)
   }
@@ -490,7 +728,8 @@ export function createTreeView(
       slack = 4 / V.k
     for (let i = nodes.length; i--; ) {
       const n = nodes[i]
-      if (Math.hypot(n.x - x, n.y - y) < n.r + slack) return n
+      const r = n.leaf ? leafR(V.k) : n.r
+      if (Math.hypot(n.x - x, n.y - y) < r + slack) return n
     }
     return null
   }
@@ -499,6 +738,13 @@ export function createTreeView(
     const k = Math.max(fitK * 0.5, Math.min(6, V.k * f)),
       q = k / V.k
     V = { k, x: px - (px - V.x) * q, y: py - (py - V.y) * q }
+    invalidate()
+  }
+  function point(n: TreeNode | null) {
+    if (n === hover) return
+    hover = n
+    pointed = performance.now()
+    cv.classList.toggle('hit', !!n)
     invalidate()
   }
   const ptr = new Map<number, [number, number]>()
@@ -514,19 +760,18 @@ export function createTreeView(
   const move = (e: PointerEvent) => {
     const p = ptr.get(e.pointerId)
     if (!p) {
-      const h = at(e.clientX, e.clientY)
-      if (h !== hover) {
-        hover = h
-        cv.classList.toggle('hit', !!h)
-        invalidate()
-      }
+      // a finger has nowhere to rest without touching
+      if (e.pointerType === 'mouse') point(at(e.clientX, e.clientY))
       return
     }
     const dx = e.clientX - p[0],
       dy = e.clientY - p[1]
     moved += Math.abs(dx) + Math.abs(dy)
     ptr.set(e.pointerId, [e.clientX, e.clientY])
-    if (moved > 6) cv.classList.add('drag')
+    if (moved > 6) {
+      cv.classList.add('drag')
+      point(null)
+    }
     V.x += dx / ptr.size
     V.y += dy / ptr.size
     if (ptr.size === 2) {
@@ -543,21 +788,14 @@ export function createTreeView(
     if (!ptr.size) {
       cv.classList.remove('drag')
       if (moved <= 6 && e.type === 'pointerup') onPick(at(e.clientX, e.clientY))
-      if (e.pointerType !== 'mouse') hover = null
     }
   }
-  cv.addEventListener(
-    'pointerleave',
-    () => {
-      hover = null
-      invalidate()
-    },
-    on
-  )
+  cv.addEventListener('pointerleave', () => point(null), on)
   cv.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault()
+      point(null)
       zoomAt(
         e.clientX,
         e.clientY,
@@ -593,22 +831,17 @@ export function createTreeView(
   cv.addEventListener('pointerup', up, on)
   cv.addEventListener('pointercancel', up, on)
   const fitAll = () => {
-    if (root) {
-      const v = fitTo(bounds)
-      fitK = v.k
-      go(v)
-    }
+    if (root) go(() => fitTo(bounds))
   }
   const refit = () => {
-    const atFit = Math.abs(V.k - fitK) < fitK * 0.02
+    const atFit = !fly && Math.abs(V.k - fitK) < fitK * 0.02
+    // Open details cover part of the screen, but the tree doesn't move aside for them.
+    const now = insets()
+    rest = picked ? { top: now.top, bottom: rest.bottom } : now
     resize()
     if (root) {
-      const v = fitTo(bounds)
-      fitK = v.k
-      if (atFit) {
-        fly = null
-        V = v
-      }
+      fitted()
+      if (atFit) V = fitTo(bounds, free(rest))
     }
   }
   addEventListener('resize', refit, on)
@@ -617,35 +850,50 @@ export function createTreeView(
   raf = requestAnimationFrame(frame)
 
   return {
-    aspect: () => Math.max(0.6, Math.min(1.7, W / Math.max(300, H - 150))),
+    aspect() {
+      const a = free()
+      return Math.max(
+        0.5,
+        Math.min(2.2, (a[2] - a[0]) / Math.max(200, a[3] - a[1]))
+      )
+    },
     show(r: TreeNode, ns: TreeNode[]) {
       root = r
       nodes = ns
-      byCount = ns.filter((n) => !n.leaf).sort((a, b) => b.n - a.n)
       bounds = boxOf(r)
+      rest = insets()
+      fitted()
       V = fitTo(bounds)
-      fitK = V.k
       fly = null
       hover = picked = null
+      showing.clear()
       born = performance.now()
+      grown = 700 + 190 * Math.max(...ns.map((n) => n.depth))
       invalidate()
     },
     clear() {
       root = null
       nodes = []
-      byCount = []
+      names = null
+      showing.clear()
+      fly = null
       hover = picked = null
       invalidate()
     },
     select(n: TreeNode | null) {
       picked = n
+      hover = null
       invalidate()
     },
     goTo: goNode,
     fit: fitAll,
     refit,
     zoom: (f: number) => zoomAt(W / 2, H / 2, f),
-    redraw: invalidate,
+    redraw() {
+      // names or flags may have changed
+      names = null
+      invalidate()
+    },
     destroy() {
       stop.abort()
       cancelAnimationFrame(raf)
