@@ -2,9 +2,11 @@ import * as React from 'react'
 import styled, { createGlobalStyle } from 'styled-components'
 
 import SEO from '../../components/seo'
+import { dateTree, loadStudied } from './components/ages'
 import BarlowCondensed from './components/BarlowCondensed-SemiBold.woff2'
 import BarlowSemiCondensed from './components/BarlowSemiCondensed-Medium.woff2'
 import Details from './components/Details'
+import { addForks } from './components/forks'
 import Growing, { progressOf } from './components/Growing'
 import {
   ApiError,
@@ -29,6 +31,7 @@ import {
   SOFT_INK,
   WASH,
 } from './components/theme'
+import type { TimeScale } from './components/time'
 import { buildTree } from './components/tree'
 import type { Leaf, Place, Status, Taxon, TreeNode } from './components/types'
 import { Button, Dot, Input, Row } from './components/ui'
@@ -337,6 +340,7 @@ interface Data {
 interface Tree extends Data {
   root: TreeNode
   nodes: TreeNode[]
+  scale: TimeScale
   branches: TreeNode[] // first groups above the root, for the shortcuts
 }
 interface Flagged {
@@ -344,12 +348,16 @@ interface Flagged {
   statuses: Map<number, Status>
 }
 
+const shortcuts = (n: TreeNode): TreeNode[] =>
+  n.kids.flatMap((k) => (k.fork ? shortcuts(k) : [k]))
+
 const search = (tree: Tree, query: string) => {
   const q = query.trim().toLowerCase()
   return tree.nodes
     .filter(
       (n) =>
         n !== tree.root &&
+        !n.fork &&
         (label(n).toLowerCase().includes(q) || n.name.toLowerCase().includes(q))
     )
     .sort((a, b) => b.n - a.n)
@@ -405,7 +413,7 @@ const TreeOfLife = () => {
     const covered = {
       top: header.current?.offsetHeight || 0,
       bottom: Math.max(footer.current?.offsetHeight || 0, sheet.current) + 10,
-      right: card && !sheet.current ? card.offsetWidth + 32 : 0,
+      right: card && !sheet.current ? card.offsetWidth + 24 : 0,
     }
     return covered
   }
@@ -442,15 +450,18 @@ const TreeOfLife = () => {
       if (stale()) return
       const top = focusId === null ? undefined : from.info.get(focusId)
       const root = buildTree(from.leaves, from.info, top)
-      const branches = root.kids.filter((n) => !top || !n.leaf)
-      const nodes = await layoutTree(root, view.current!.aspect(), stale)
-      if (!nodes || stale()) return
-      setTree({ ...from, root, nodes, branches })
+      const branches = shortcuts(root).filter((n) => !top || !n.leaf)
+      const studied = await loadStudied()
+      if (stale()) return
+      addForks(root, studied)
+      dateTree(root, studied)
+      const { nodes, scale } = layoutTree(root, view.current!.aspect())
+      setTree({ ...from, root, nodes, scale, branches })
       setMessage({ text: '', busy: false })
 
       const unnamed = new Map(
         nodes
-          .filter((n) => !n.leaf && n.rank !== 'root' && !n.common)
+          .filter((n) => !n.leaf && !n.fork && n.rank !== 'root' && !n.common)
           .map((n) => [n.id, n])
       )
       // The tree works without common names, so a failure here is not shown.
@@ -566,7 +577,7 @@ const TreeOfLife = () => {
   }, [])
 
   React.useEffect(() => {
-    if (tree) view.current?.show(tree.root, tree.nodes)
+    if (tree) view.current?.show(tree.root, tree.nodes, tree.scale)
   }, [tree])
 
   // The places to choose from: only those this user has observed in.
@@ -665,7 +676,7 @@ const TreeOfLife = () => {
         ref={canvas}
         tabIndex={0}
         role="img"
-        aria-label="Tree of life. Drag to move, scroll to zoom. Use the search to find a species."
+        aria-label="Tree of life. Today is at the top and older splits are further down. Drag to move, scroll to zoom. Use the search to find a species."
         onPointerUpCapture={(e) => {
           tap.current = [e.clientX, e.clientY]
         }}

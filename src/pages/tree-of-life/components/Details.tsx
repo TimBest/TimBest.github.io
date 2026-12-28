@@ -3,6 +3,7 @@ import styled, { css, keyframes } from 'styled-components'
 
 import { cap, label, photoUrl, shortLabel } from './labels'
 import { ACCENT, CARD, FONT, INK, PHONE, RULE, SOFT_INK, WASH } from './theme'
+import { formatAge, periodOf } from './time'
 import { MAJOR } from './tree'
 import type { Place, Status, StatusKind, TreeNode } from './types'
 import { Button, Dot, Hidden } from './ui'
@@ -20,7 +21,7 @@ const rise = keyframes`
 const Card = styled.aside<{ $color: string }>`
   position: absolute;
   top: 14px;
-  right: 18px;
+  right: 116px; /* clear of the time axis */
   display: flex;
   flex-direction: column;
   width: 330px;
@@ -264,7 +265,8 @@ const Line = styled.ol<{ $color: string }>`
   li {
     position: relative;
     display: grid;
-    grid-template-columns: 82px minmax(0, 1fr);
+    grid-template-columns: 82px minmax(0, 1fr) auto;
+    column-gap: 8px;
     align-items: center;
     min-height: 28px;
     padding-left: 20px;
@@ -298,7 +300,8 @@ const Line = styled.ol<{ $color: string }>`
   li[data-node]::after {
     background: ${({ $color }) => $color};
   }
-  li > span:first-child {
+  li > span:first-child,
+  small {
     font-size: 15px;
     color: ${SOFT_INK};
   }
@@ -387,6 +390,51 @@ const NativeStatus = ({ status, place }: { status?: Status; place: Place }) => {
   )
 }
 
+// How old it is, and how that is known.
+const DateSource = ({ node }: { node: TreeNode }) => {
+  if (node.dated === 'estimate')
+    return <>Estimated from the age of {node.basis}.</>
+  if (node.dated === 'fitted')
+    return <>Estimated to fit the older dates inside it.</>
+  if (node.dated === 'table')
+    return <>An approximate date, not checked against a study.</>
+  return (
+    <>
+      Dated by published studies, via{' '}
+      <a
+        href="https://tree.opentreeoflife.org"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Open Tree of Life
+      </a>{' '}
+      and{' '}
+      <a
+        href="https://doi.org/10.5281/zenodo.19049120"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Duke 2026
+      </a>
+      .
+    </>
+  )
+}
+const Age = ({ node }: { node: TreeNode }) => (
+  <>
+    <Plain>
+      {node.leaf
+        ? 'Split from its closest living relatives'
+        : 'Its living members last shared an ancestor'}{' '}
+      {node.age > 1 ? 'about' : 'around'} {formatAge(node.age)} years ago
+      {node.age > 1 ? '' : ' or less'} ({periodOf(node.age)}).
+    </Plain>
+    <Credit>
+      <DateSource node={node} />
+    </Credit>
+  </>
+)
+
 const firstLeaf = (n: TreeNode): TreeNode =>
   n.leaf || !n.kids.length ? n : firstLeaf(n.kids[0])
 const leavesOf = (n: TreeNode): TreeNode[] =>
@@ -395,7 +443,7 @@ const leavesOf = (n: TreeNode): TreeNode[] =>
 // Every main rank above a node. The groups drawn on the tree come with their node.
 const lineage = (node: TreeNode) => {
   const drawn: TreeNode[] = []
-  for (let p = node.parent; p; p = p.parent) drawn.push(p)
+  for (let p = node.parent; p; p = p.parent) if (!p.fork) drawn.push(p)
   return (firstLeaf(node).lin || [])
     .filter((a) => a.lvl > node.lvl)
     .map((a) => ({
@@ -610,6 +658,7 @@ const Details = ({
           {node.n === 1 ? '' : 's'} in this {node.rank}
         </Count>
       )}
+      <Age node={node} />
       {node.leaf && place && (
         <NativeStatus status={node.status} place={place} />
       )}
@@ -658,6 +707,7 @@ const Details = ({
                 ) : (
                   <span>{a.name}</span>
                 )}
+                {a.node && <small>{a.node.age.toLocaleString()} Ma</small>}
               </li>
             ))}
           </Line>

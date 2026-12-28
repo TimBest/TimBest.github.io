@@ -55,17 +55,27 @@ export interface TreeNode {
   parent: TreeNode | null
   top?: boolean // the node the whole drawing grows from
   leaf?: boolean
+  fork?: boolean // only where lines part: no circle, name or details
   common?: string
   anc?: number[]
   photo?: Photo | null
   obs?: number
   status?: Status
   lin?: { rank: string; name: string; lvl: number }[]
+  // million years ago: when a group's members last shared an ancestor,
+  // or when a find split from its closest living relative
+  age: number
+  // study: published. table: approximate, from ages.ts. estimate: from the group in basis.
+  // fitted: moved back to be older than what is in it.
+  dated?: 'study' | 'table' | 'estimate' | 'fitted'
+  basis?: string
   // layout
   x: number
   y: number
   r: number
   w: number
   depth: number
+  room?: number // how large a circle can get before it touches the next one
+  path?: number[][] // from the parent, as bezier curves
   lit?: number // 1 in full colour, 0 faded back while something else is in focus
 }
