@@ -1,7 +1,10 @@
 import * as React from 'react'
+import styled from 'styled-components'
 
 import { ApiError, placesNear } from './inaturalist'
+import { RULE, SOFT_INK } from './theme'
 import type { FoundPlace, Place } from './types'
+import { Input, Row } from './ui'
 
 export interface FoundPlaces {
   places: FoundPlace[]
@@ -11,9 +14,31 @@ interface Props {
   place: Place | null
   found: FoundPlaces
   onChange: (place: Place | null) => void
-  // Wraps the list of suggestions, so the page decides how it looks.
-  List: React.ComponentType<{ children?: React.ReactNode }>
 }
+
+const Picker = styled.div`
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+`
+const List = styled.div`
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: 8px;
+  border: 1px solid ${RULE};
+
+  p {
+    margin: 0;
+    padding: 9px 12px;
+    font-size: 15px;
+    color: ${SOFT_INK};
+    border-top: 1px solid ${RULE};
+  }
+  ${Row} span {
+    flex: 1;
+  }
+`
 
 // Countries, then their states, then their counties, each with the most observed first.
 const nest = (places: FoundPlace[]) => {
@@ -43,19 +68,22 @@ const plain = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
 
-const PlacePicker = ({ place, found, onChange, List }: Props) => {
+const PlacePicker = ({ place, found, onChange }: Props) => {
   const [text, setText] = React.useState('')
-  const [open, setOpen] = React.useState(false)
   const [near, setNear] = React.useState<Set<number> | null>(null)
   const [note, setNote] = React.useState('')
   const latest = React.useRef(0)
-  const box = React.useRef<HTMLDivElement>(null)
 
-  React.useEffect(() => setText(place ? place.display_name : ''), [place])
+  // Closing the picker drops a search for the current location.
+  React.useEffect(
+    () => () => {
+      latest.current++
+    },
+    []
+  )
 
   const rows = React.useMemo(() => nest(found.places), [found.places])
-  const typing = text.trim() !== (place?.display_name || '')
-  const query = typing ? plain(text.trim()) : ''
+  const query = plain(text.trim())
   const shown = near
     ? rows.filter((r) => near.has(r.place.id))
     : rows.filter((r) => plain(r.place.display_name).includes(query))
@@ -80,7 +108,7 @@ const PlacePicker = ({ place, found, onChange, List }: Props) => {
             round(coords.longitude)
           )
           if (me !== latest.current) return
-          setText(place ? place.display_name : '')
+          setText('')
           setNear(new Set(places.map((p) => p.id)))
           setNote('')
         } catch (e) {
@@ -96,77 +124,53 @@ const PlacePicker = ({ place, found, onChange, List }: Props) => {
     )
   }
 
-  const choose = (next: Place | null) => {
-    latest.current++
-    setOpen(false)
-    setNear(null)
-    setNote('')
-    setText(next ? next.display_name : '')
-    onChange(next)
-  }
-
   return (
-    <div
-      ref={box}
-      onBlur={(e) => {
-        if (box.current?.contains(e.relatedTarget as Node)) return
-        setOpen(false)
-        setNear(null)
-        setNote('')
-        setText(place ? place.display_name : '')
-      }}
-    >
-      <input
-        placeholder="Location"
-        aria-label="Location"
+    <Picker>
+      <Input
+        type="search"
+        placeholder="Find a location"
+        aria-label="Find a location"
         autoComplete="off"
         value={text}
-        onFocus={(e) => {
-          setOpen(true)
-          e.target.select()
-        }}
         onChange={(e) => {
           latest.current++
           setNear(null)
           setNote('')
-          setOpen(true)
           setText(e.target.value)
         }}
       />
-      {open && (
-        <List>
-          {place && (
-            <button type="button" onClick={() => choose(null)}>
-              Clear location
-            </button>
-          )}
-          <button type="button" onClick={locate}>
-            Use my current location
-          </button>
-          {[note, found.note, empty].map(
-            (s) =>
-              s && (
-                <p role="status" key={s}>
-                  {s}
-                </p>
-              )
-          )}
-          {shown.map(({ place: p, depth }) => (
-            <button
-              type="button"
-              key={p.id}
-              aria-current={p.id === place?.id || undefined}
-              style={
-                query || near ? undefined : { paddingLeft: 12 + depth * 16 }
-              }
-              onClick={() => choose(p)}
-            >
-              {p.display_name} <i>{p.count.toLocaleString()}</i>
-            </button>
-          ))}
-        </List>
-      )}
-    </div>
+      <List>
+        <Row
+          type="button"
+          aria-current={!place || undefined}
+          onClick={() => onChange(null)}
+        >
+          Everywhere
+        </Row>
+        <Row type="button" onClick={locate}>
+          Use my current location
+        </Row>
+        {[note, found.note, empty].map(
+          (s) =>
+            s && (
+              <p role="status" key={s}>
+                {s}
+              </p>
+            )
+        )}
+        {shown.map(({ place: p, depth }) => (
+          <Row
+            type="button"
+            key={p.id}
+            aria-current={p.id === place?.id || undefined}
+            style={query || near ? undefined : { paddingLeft: 12 + depth * 16 }}
+            onClick={() => onChange(p)}
+          >
+            <span>{p.display_name}</span> <i>{p.count.toLocaleString()}</i>
+          </Row>
+        ))}
+      </List>
+    </Picker>
   )
 }
 
